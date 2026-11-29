@@ -34,6 +34,8 @@
 | `package.json`, `next.config.ts`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/components/Navbar.tsx` | 搭建 Next.js 16 + TS 严格模式 + Tailwind v4 基础工程与纯静态 SSG 首页 | 锁定 `prisma@6.19.3`，根布局不调 `cookies()`，登录态隔离至 `AuthNavStatus.tsx` 保卫 `/` 的 SSG | 修改后采用 |
 | `prisma/schema.prisma`, `prisma/seed.ts`, `src/lib/prisma.ts`, `src/app/api/v1/health/route.ts` | 建立 4 表 `Restrict` 关系模型、幂等种子数据、SQLite WAL 初始化与健康探针 | 外键全部使用 `Restrict` 防误删，Seed 用 `upsert` 保证多次运行幂等 | 修改后采用 |
 | `src/lib/auth.ts`, `src/lib/validators.ts`, `src/app/api/v1/auth/*`, `src/components/LoginForm.tsx` | 实现 bcrypt 加盐、瘦身 JWT 实时回表、无回退双通道鉴权、封闭式 CSRF 校验与 `/login` 双 Tab 登录注册页 | 落地红队 P0-5 全部加固：默认不返明文 token、遇 Authorization 头绝不回退 Cookie、注册强制 `role=MEMBER`、防 Open Redirect | 修改后采用 |
+| `src/services/team.service.ts`, `src/services/task.service.ts`, `src/app/api/v1/teams/*`, `src/app/api/v1/users/route.ts`, `src/app/api/v1/tasks/*` | 实现课题组 Restrict 防误删 CRUD、同组脱敏成员列表、严格 RBAC 与防跨组投毒的任务接口（含逾期/48h/增量筛选） | `GET /tasks` 强制登录，普通成员禁止跨组新建任务或越权删除非本人任务；删除接口返回审计回执供作业 2 HITL 使用 | 修改后采用 |
+| `src/app/teams/page.tsx`, `src/app/workspace/page.tsx`, `src/components/TaskBoard.tsx`, `src/components/TeamManager.tsx`, `src/components/WorkspaceClient.tsx` | 实现实时 SSR `/teams` 展示页、服务端鉴权 `/workspace` 与三列任务看板/管理员小组面板 | `/teams` 显式导出 `dynamic = "force-dynamic"`，确保构建期不冻死数据且网页源码直出 HTML | 修改后采用 |
 
 > *(注：以下各功能模块将在对应 feature 分支完成并验证后增量补充)*
 
