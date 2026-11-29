@@ -15,6 +15,6 @@
 
 - [x] Stage 0：仓库初始化、环境模板、MIT 协议、AI 使用声明与设计红队审计留痕
 - [x] Stage 1（`feature/foundation-db`）：Next.js 16 脚手架、SSG 首页、Prisma 4 表迁移与幂等 Seed、`/api/v1/health`
-- [ ] Stage 2（`feature/auth`）：bcrypt + 瘦身 JWT 实时回表 + 双通道鉴权 + CSRF 防线 + `/login`
+- [x] Stage 2（`feature/auth`）：bcrypt + 瘦身 JWT 实时回表 + 双通道鉴权 + CSRF 防线 + `/login`
 - [ ] Stage 3（`feature/teams-tasks`）：课题组/成员/任务 API + SSR `/teams` + CSR `/workspace` 看板
 - [ ] Stage 4（`feature/docs-polish`）：文档 API + SSR `/docs` & `/docs/[slug]` + 编辑器 + `docs/api.http` + 终版文档
