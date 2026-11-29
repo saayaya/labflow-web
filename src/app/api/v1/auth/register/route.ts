@@ -53,7 +53,7 @@ export async function POST(req: Request) {
     };
 
     const res = okResponse({ user: userDto }, { status: 201 });
-    attachAuthCookie(res, token);
+    attachAuthCookie(res, token, req);
     return res;
   } catch (err) {
     return handleApiError(err);

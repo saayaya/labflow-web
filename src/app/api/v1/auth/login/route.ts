@@ -48,7 +48,7 @@ export async function POST(req: Request) {
     // 默认仅种 HttpOnly Cookie 不暴露明文 JWT；仅当显式 includeToken: true（供 curl/作业2 MCP）才返回 token
     const payload = input.includeToken ? { user: userDto, token } : { user: userDto };
     const res = okResponse(payload);
-    attachAuthCookie(res, token);
+    attachAuthCookie(res, token, req);
     return res;
   } catch (err) {
     return handleApiError(err);

@@ -20,3 +20,12 @@
 | P0 | 缺 `GET /api/v1/users` 导致前端与作业 2 无法获取组员指派任务；缺 `dueBefore`/`updatedAfter` 参数 | 补齐脱敏 `GET /api/v1/users`；冻结文档 `slug` 不可变并补齐增量/截止期查询参数 |
 | P1 | Windows `output: "standalone"` 易爆 `EPERM symlink`；Markdown 缺协议白名单与长度上限；缺 `P2003` 与 `NaN` ID 校验；缺少 `server-only` 与 SQLite WAL；演示账号密码硬编码暴露 | 移除 `standalone`；`MarkdownView` 加 `urlTransform` 白名单并限 50k 字；补全 `parsePositiveIntId` 与 `P2003` 映射；服务端模块加 `server-only` 与 SQLite WAL；演示提示受 `NEXT_PUBLIC_DEMO_MODE` 隔离 |
 | P2 | 过度设计：分栏滚动同步编辑器、过重 Service 样板、7 个碎片分支 | 简化为编辑/预览双 Tab、极薄函数式 `services/`、收束为 5 个高内聚开发阶段 |
+
+---
+
+## 审查记录 #2：生产构建实机 E2E 回归抓出的 2 处真实鉴权边界缺陷修复（2026-11-29）
+
+- **缺陷 A（Cookie `Secure` 标志误杀本地 `next start`）**：`next start` 运行时 `NODE_ENV === "production"`，原代码写死 `secure: NODE_ENV === "production"`，导致本地非 HTTPS 的 `http://localhost:3000` / `127.0.0.1` 验收环境下客户端拒发 Cookie。
+  - **修复**：改为 `shouldUseSecureCookie(req)`，依据实际 HTTPS 协议（`APP_ORIGIN` / `x-forwarded-proto` / `req.url`）动态启用 `Secure`。
+- **缺陷 B（CSRF 校验漏掉真实 `Host` 头导致 `127.0.0.1` 同源误拦）**：Next.js 生产模式内部 `req.url` 与实际监听地址 `127.0.0.1` 存在主机名差异，导致同源 Cookie 写操作被误判 403。
+  - **修复**：按 OWASP 标准将 `${proto}://${x-forwarded-host || host}` 精确 Origin 纳入白名单，保留对缺失 `Origin` 与伪造前缀域名的严格 `403` 拦截，15 项实机回归测试全绿通过。
