@@ -33,6 +33,7 @@
 | 设计蓝图与 `docs/ai-audit-log.md` | 制定 LabFlow Web 全栈架构并通过独立对抗子代理执行安全、Next.js 16/SQLite 坑点与课程合规红队审查 | 结合 2026 课程讲义进行工程设计，并创建对抗式评审子代理挑刺修订 v2.0 | 修改后采用 |
 | `package.json`, `next.config.ts`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/components/Navbar.tsx` | 搭建 Next.js 16 + TS 严格模式 + Tailwind v4 基础工程与纯静态 SSG 首页 | 锁定 `prisma@6.19.3`，根布局不调 `cookies()`，登录态隔离至 `AuthNavStatus.tsx` 保卫 `/` 的 SSG | 修改后采用 |
 | `prisma/schema.prisma`, `prisma/seed.ts`, `src/lib/prisma.ts`, `src/app/api/v1/health/route.ts` | 建立 4 表 `Restrict` 关系模型、幂等种子数据、SQLite WAL 初始化与健康探针 | 外键全部使用 `Restrict` 防误删，Seed 用 `upsert` 保证多次运行幂等 | 修改后采用 |
+| `src/lib/auth.ts`, `src/lib/validators.ts`, `src/app/api/v1/auth/*`, `src/components/LoginForm.tsx` | 实现 bcrypt 加盐、瘦身 JWT 实时回表、无回退双通道鉴权、封闭式 CSRF 校验与 `/login` 双 Tab 登录注册页 | 落地红队 P0-5 全部加固：默认不返明文 token、遇 Authorization 头绝不回退 Cookie、注册强制 `role=MEMBER`、防 Open Redirect | 修改后采用 |
 
 > *(注：以下各功能模块将在对应 feature 分支完成并验证后增量补充)*
 
