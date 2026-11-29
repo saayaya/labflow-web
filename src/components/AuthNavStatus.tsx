@@ -11,6 +11,7 @@ export function AuthNavStatus() {
   const [user, setUser] = useState<SafeUserDTO | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -37,14 +38,21 @@ export function AuthNavStatus() {
 
   async function handleLogout() {
     setLoggingOut(true);
+    setLogoutError(null);
     try {
-      await fetch("/api/v1/auth/logout", {
+      const res = await fetch("/api/v1/auth/logout", {
         method: "POST",
         credentials: "same-origin",
       });
+      if (!res.ok) {
+        setLogoutError("退出失败，请重试");
+        return;
+      }
       setUser(null);
       router.push("/");
       router.refresh();
+    } catch {
+      setLogoutError("网络异常，退出失败");
     } finally {
       setLoggingOut(false);
     }
@@ -69,13 +77,19 @@ export function AuthNavStatus() {
   }
 
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex items-center gap-2">
+      {logoutError && (
+        <span className="text-xs font-medium text-rose-600" role="alert">
+          {logoutError}
+        </span>
+      )}
       <Link
         href="/workspace"
+        title={`${user.name} (${user.role})`}
         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700"
       >
-        <UserIcon className="h-4 w-4 text-indigo-600" />
-        <span className="max-w-[110px] truncate">{user.name}</span>
+        <UserIcon className="h-4 w-4 shrink-0 text-indigo-600" />
+        <span className="max-w-[160px] truncate">{user.name}</span>
         {user.role === "ADMIN" && (
           <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
             ADMIN
@@ -90,7 +104,7 @@ export function AuthNavStatus() {
         title="退出登录"
       >
         <LogOut className="h-4 w-4" />
-        <span className="hidden sm:inline">退出</span>
+        <span className="hidden sm:inline">{loggingOut ? "退出中..." : "退出"}</span>
       </button>
     </div>
   );

@@ -16,12 +16,20 @@ type WorkspaceTab = "tasks" | "teams" | "docs";
 export function WorkspaceClient({ currentUser }: WorkspaceClientProps) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("tasks");
   const [teams, setTeams] = useState<TeamDTO[]>([]);
+  const [teamsError, setTeamsError] = useState<string | null>(null);
 
   const loadTeams = useCallback(async () => {
-    const res = await fetch("/api/v1/teams", { credentials: "same-origin" });
-    const json = (await res.json()) as ApiResponse<TeamDTO[]>;
-    if (res.ok && json.ok) {
+    setTeamsError(null);
+    try {
+      const res = await fetch("/api/v1/teams", { credentials: "same-origin" });
+      const json = (await res.json()) as ApiResponse<TeamDTO[]>;
+      if (!res.ok || !json.ok) {
+        setTeamsError(!json.ok ? json.error.message : "加载课题组列表失败");
+        return;
+      }
       setTeams(json.data);
+    } catch {
+      setTeamsError("网络异常，无法获取课题组数据");
     }
   }, []);
 
@@ -94,6 +102,15 @@ export function WorkspaceClient({ currentUser }: WorkspaceClientProps) {
           </button>
         </div>
       </div>
+
+      {teamsError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700"
+        >
+          {teamsError}
+        </div>
+      )}
 
       {activeTab === "tasks" && <TaskBoard currentUser={currentUser} teams={teams} />}
       {activeTab === "teams" && (

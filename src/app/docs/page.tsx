@@ -1,13 +1,22 @@
 import Link from "next/link";
 import { BookOpen, Lock, Search, Tag } from "lucide-react";
 import { getServerCookieUser } from "@/lib/auth";
-import { listDocs } from "@/services/doc.service";
+import { listDocs, listVisibleTags } from "@/services/doc.service";
 import { listTeams } from "@/services/team.service";
 
 export const dynamic = "force-dynamic";
 
 interface DocsPageProps {
   searchParams: Promise<{ q?: string; tag?: string; teamId?: string }>;
+}
+
+function buildDocsHref(params: { q?: string; tag?: string; teamId?: number }): string {
+  const sp = new URLSearchParams();
+  if (params.teamId) sp.set("teamId", String(params.teamId));
+  if (params.q) sp.set("q", params.q);
+  if (params.tag) sp.set("tag", params.tag);
+  const qs = sp.toString();
+  return qs ? `/docs?${qs}` : "/docs";
 }
 
 export default async function DocsPage({ searchParams }: DocsPageProps) {
@@ -18,14 +27,15 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
     typeof sp.teamId === "string" && /^\d+$/.test(sp.teamId) ? Number(sp.teamId) : undefined;
 
   const [user, teams] = await Promise.all([getServerCookieUser(), listTeams()]);
-  const { docs } = await listDocs(user, {
-    q: q || undefined,
-    tag: tag || undefined,
-    teamId,
-    limit: 50,
-  });
-
-  const allTags = Array.from(new Set(docs.flatMap((d) => d.tags))).slice(0, 12);
+  const [{ docs }, allTags] = await Promise.all([
+    listDocs(user, {
+      q: q || undefined,
+      tag: tag || undefined,
+      teamId,
+      limit: 50,
+    }),
+    listVisibleTags(user),
+  ]);
 
   return (
     <div className="space-y-6">
@@ -43,6 +53,9 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
         </div>
 
         <form method="GET" action="/docs" className="flex flex-wrap items-center gap-2">
+          {/* 保留已选标签，避免提交搜索时冲掉 tag 过滤 */}
+          {tag && <input type="hidden" name="tag" value={tag} />}
+
           <select
             name="teamId"
             defaultValue={teamId ? String(teamId) : ""}
@@ -85,7 +98,7 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
         </form>
       </div>
 
-      {/* 标签快速过滤 */}
+      {/* 全量可见标签快速组合过滤（保留当前 teamId 与 q） */}
       {allTags.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
@@ -97,7 +110,11 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
             return (
               <Link
                 key={t}
-                href={active ? "/docs" : `/docs?tag=${encodeURIComponent(t)}`}
+                href={buildDocsHref({
+                  teamId,
+                  q: q || undefined,
+                  tag: active ? undefined : t,
+                })}
                 className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
                   active
                     ? "bg-indigo-600 text-white"
@@ -153,12 +170,13 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
                 {doc.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {doc.tags.map((t) => (
-                      <span
+                      <Link
                         key={t}
-                        className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700"
+                        href={buildDocsHref({ teamId, q: q || undefined, tag: t })}
+                        className="rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
                       >
                         #{t}
-                      </span>
+                      </Link>
                     ))}
                   </div>
                 )}

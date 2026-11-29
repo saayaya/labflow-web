@@ -1,35 +1,17 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { safeUrlTransform } from "@/lib/markdown-url";
 
 interface MarkdownViewProps {
   content: string;
 }
 
 /**
- * 严格链接协议白名单：拦截 javascript:、vbscript:、data: 等协议注入；
- * 同时不启用 rehype-raw，所有原始 HTML 标签默认按纯文本转义，根治存储型 XSS。
+ * 安全 Markdown 渲染器：
+ * - 禁用 rehype-raw，所有原始 HTML 默认转义；
+ * - urlTransform 严格拦截 javascript:/data:/协议相对外链 //evil.com；
+ * - 标题自动降一级（# -> h2, ## -> h3, ### -> h4），确保文档详情页全页保持唯一 <h1> 语义。
  */
-function safeUrlTransform(url: string): string {
-  const trimmed = url.trim();
-  if (!trimmed) return "";
-  if (trimmed.startsWith("/") || trimmed.startsWith("#")) {
-    return trimmed;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (
-      parsed.protocol === "http:" ||
-      parsed.protocol === "https:" ||
-      parsed.protocol === "mailto:"
-    ) {
-      return trimmed;
-    }
-    return "";
-  } catch {
-    return "";
-  }
-}
-
 export function MarkdownView({ content }: MarkdownViewProps) {
   return (
     <div className="md-prose">
@@ -37,6 +19,9 @@ export function MarkdownView({ content }: MarkdownViewProps) {
         remarkPlugins={[remarkGfm]}
         urlTransform={safeUrlTransform}
         components={{
+          h1: ({ children, ...props }) => <h2 {...props}>{children}</h2>,
+          h2: ({ children, ...props }) => <h3 {...props}>{children}</h3>,
+          h3: ({ children, ...props }) => <h4 {...props}>{children}</h4>,
           a: ({ href, children, ...props }) => {
             const isExternal = href?.startsWith("http://") || href?.startsWith("https://");
             return (
