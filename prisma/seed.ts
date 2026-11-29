@@ -76,17 +76,17 @@ async function main() {
     },
   });
 
-  // 2. 演示账号（全部加盐 bcrypt 哈希，邮箱强制小写）
+  // 2. 演示账号（全部加盐 bcrypt 哈希，邮箱强制小写；名称简洁不与 Role 徽标重复）
   const adminHash = await bcrypt.hash("Admin123!", 10);
   const studentHash = await bcrypt.hash("Student123!", 10);
   const agentHash = await bcrypt.hash("Agent123!", 10);
 
   const adminUser = await prisma.user.upsert({
     where: { email: "admin@shu.edu.cn" },
-    update: { name: "林导师（管理员）", role: "ADMIN", teamId: commTeam.id },
+    update: { name: "林导师", role: "ADMIN", teamId: commTeam.id },
     create: {
       email: "admin@shu.edu.cn",
-      name: "林导师（管理员）",
+      name: "林导师",
       passwordHash: adminHash,
       role: "ADMIN",
       teamId: commTeam.id,
@@ -107,19 +107,24 @@ async function main() {
 
   const agentUser = await prisma.user.upsert({
     where: { email: "agent@shu.edu.cn" },
-    update: { name: "LabFlow Agent（最小权限成员）", role: "MEMBER", teamId: aiTeam.id },
+    update: { name: "LabFlow Agent", role: "MEMBER", teamId: aiTeam.id },
     create: {
       email: "agent@shu.edu.cn",
-      name: "LabFlow Agent（最小权限成员）",
+      name: "LabFlow Agent",
       passwordHash: agentHash,
       role: "MEMBER",
       teamId: aiTeam.id,
     },
   });
 
-  // 3. 样例任务（覆盖 TODO / IN_PROGRESS / DONE + 已逾期 + 48 小时内到期）
+  // 3. 样例任务（覆盖 TODO / IN_PROGRESS / DONE + 已逾期 + 48 小时内到期 + 无截止期）
   const now = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
+
+  // 清理旧版样例标题（如存在），保证重跑 seed 数据整洁
+  await prisma.task.deleteMany({
+    where: { title: "整理 Prisma Restrict 防误删与 JWT 实时回表答辩要点" },
+  });
 
   await upsertTaskByTitleAndTeam({
     title: "完成 Next.js 16 渲染策略对比实验",
@@ -144,8 +149,8 @@ async function main() {
   });
 
   await upsertTaskByTitleAndTeam({
-    title: "整理 Prisma Restrict 防误删与 JWT 实时回表答辩要点",
-    description: "准备课程抽查答辩：对比 Cascade 与 Restrict、解释瘦身 JWT 如何解决 24h 脏权限。",
+    title: "整理 Prisma Restrict 与双通道 JWT 安全设计笔记",
+    description: "梳理外键防误删策略、瘦身 JWT 实时回表机制及封闭式 Origin CSRF 防线。",
     status: "TODO",
     priority: "HIGH",
     dueDate: new Date(now + 1 * dayMs), // 24h 内到期（落在 48h 窗口）
@@ -156,10 +161,10 @@ async function main() {
 
   await upsertTaskByTitleAndTeam({
     title: "完善移动端响应式导航与空状态文案",
-    description: "检查窄屏下导航栏折叠效果及任务看板空列提示。",
+    description: "检查窄屏下导航栏折叠效果、横向滚动表格及任务看板空列提示。",
     status: "TODO",
     priority: "LOW",
-    dueDate: new Date(now + 5 * dayMs),
+    dueDate: null, // 验证 SQLite NULLS LAST 排序（应排在有截止期任务之后）
     teamId: commTeam.id,
     creatorId: studentUser.id,
     assigneeId: null,
@@ -167,7 +172,7 @@ async function main() {
 
   await upsertTaskByTitleAndTeam({
     title: "设计作业 2 MCPServer (mcp==2.3.0) 工具列表",
-    description: "对接 LabFlow Web 的 /api/v1/tasks 与 /api/v1/docs，实现读写分级与删除 HITL 人工确认。",
+    description: "对接 LabFlow Web 的 /api/v1/tasks 与 /api/v1/docs，实现读写分级与删除人工确认。",
     status: "IN_PROGRESS",
     priority: "HIGH",
     dueDate: new Date(now + 36 * 60 * 60 * 1000), // 36h 内到期
@@ -196,9 +201,7 @@ async function main() {
       isPublic: true,
       teamId: commTeam.id,
       authorId: adminUser.id,
-      contentMd: `# Next.js 16 渲染策略选型对照
-
-在《Internet应用开发》第三章中，我们围绕 **新鲜度、速度、成本** 三角权衡对比了四种渲染策略：
+      contentMd: `在《Internet应用开发》第三章中，我们围绕 **新鲜度、速度、成本** 三角权衡对比了四种渲染策略：
 
 | 页面 | 策略 | 构建标记 | 适用原因 |
 | --- | --- | --- | --- |
@@ -218,14 +221,12 @@ async function main() {
       isPublic: true,
       teamId: commTeam.id,
       authorId: studentUser.id,
-      contentMd: `# Prisma 6 + SQLite 避坑实录
-
-开发 LabFlow Web 时，通过红队交叉审阅提前规避了以下典型坑点：
+      contentMd: `开发 LabFlow Web 时，通过交叉审阅提前规避了以下典型坑点：
 
 - **版本锁定**：锁定 \`prisma@6.19.3\`，避免预览版破坏性变更与 Windows 本地 C++ 驱动编译报错。
 - **不支持 \`mode: "insensitive"\`**：SQLite 底层不支持 Prisma 的不区分大小写修饰符，因此用户邮箱入库与登录查询前统一 \`.trim().toLowerCase()\`。
 - **外键保护**：使用 \`onDelete: Restrict\` 替代 \`Cascade\`，防止误删课题组导致全组知识文档与任务雪崩。
-- **并发锁缓解**：在 \`src/lib/prisma.ts\` 初始化时开启 \`PRAGMA journal_mode = WAL\` 与 \`busy_timeout = 5000\`。`,
+- **排序与并发**：使用 \`PRAGMA journal_mode = WAL\` 与单飞初始化锁缓解并发争用，并在查询层显式处理 \`dueDate = NULL\` 后置排序。`,
     },
     {
       slug: "jwt-csrf-security-design",
@@ -234,28 +235,26 @@ async function main() {
       isPublic: true,
       teamId: aiTeam.id,
       authorId: agentUser.id,
-      contentMd: `# LabFlow 双通道认证架构
+      contentMd: `为了同时服务 **浏览器用户** 与后续作业 2 的 **Python MCP Agent**，后端实现了两套互不干扰的凭据通道：
 
-为了同时服务 **浏览器用户** 与后续作业 2 的 **Python MCP Agent**，后端实现了两套互不干扰的凭据通道：
-
-1. **浏览器通道（默认）**：登录下发 \`HttpOnly; SameSite=Lax\` Cookie，前端 JS 无法读取，防 XSS 窃取；所有写操作强制校验精确同源 \`Origin/Referer\` 与 \`application/json\`。
+1. **浏览器通道（默认）**：登录下发 \`HttpOnly; SameSite=Lax\` Cookie，前端 JS 无法读取，防 XSS 窃取；所有写操作强制校验精确同源 \`Origin/Referer\` 与 \`application/json\`，且默认不盲信客户端伪造的 \`X-Forwarded-Host\`。
 2. **API / Agent 通道**：登录时显式传 \`includeToken: true\` 获取 JWT，请求头携带 \`Authorization: Bearer <token>\`。
 
 > **关键安全原则**：只要请求带了 \`Authorization\` 头，即便校验失败也直接返回 \`401\`，**绝不静默回退读取 Cookie**；JWT Payload 只放 \`sub\`，每次请求回表查实时角色与组归属，消灭 24 小时脏权限窗口。`,
     },
     {
       slug: "comm-01-internal-meeting-memo",
-      title: "【组内私有】COMM-01 期中答辩准备与分工备忘",
-      tags: wrapTags(["组内备忘", "答辩"]),
+      title: "【组内私有】COMM-01 第 5 周例会纪要与模块分工",
+      tags: wrapTags(["组内备忘", "例会"]),
       isPublic: false,
       teamId: commTeam.id,
       authorId: studentUser.id,
-      contentMd: `# COMM-01 组内私有备忘
+      contentMd: `> 本文档 \`isPublic = false\`，仅 \`COMM-01\` 登录成员与全局管理员可见；未登录访客及其他课题组成员调用 \`GET /api/v1/docs\` 或直接访问本 URL 均应被隔离拦截。
 
-> 本文档 \`isPublic = false\`，仅 \`COMM-01\` 登录成员与全局管理员可见；未登录访客及其他课题组成员调用 \`GET /api/v1/docs\` 或直接访问本 URL 均应被拦截。
+## 本周推进事项
 
-- 演示账号：\`student@shu.edu.cn\` / \`Student123!\`
-- 重点演练：演示跨组写任务被 \`403\`/自动隔离拦截、删除非空课题组返回 \`409 Conflict\`。`,
+- 核验跨组写任务 \`403 FORBIDDEN\` 与非空课题组删除 \`409 CONFLICT\` 拦截逻辑；
+- 整理 \`docs/api.http\` 契约用例并运行 \`npm run test:e2e\` 完成全链路回归。`,
     },
   ];
 

@@ -18,6 +18,7 @@ export function TeamManager({ currentUser, teams, onTeamsChange }: TeamManagerPr
   const [location, setLocation] = useState("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: "error" | "ok"; text: string } | null>(null);
 
   function resetForm() {
@@ -66,19 +67,27 @@ export function TeamManager({ currentUser, teams, onTeamsChange }: TeamManagerPr
   }
 
   async function handleDelete(team: TeamDTO) {
+    if (deletingId === team.id) return;
     if (!window.confirm(`确认删除空课题组 [${team.code}] ${team.name} 吗？`)) return;
+    setDeletingId(team.id);
     setFeedback(null);
-    const res = await fetch(`/api/v1/teams/${team.id}`, {
-      method: "DELETE",
-      credentials: "same-origin",
-    });
-    const json = (await res.json()) as ApiResponse<unknown>;
-    if (!res.ok || !json.ok) {
-      setFeedback({ type: "error", text: !json.ok ? json.error.message : "删除失败" });
-      return;
+    try {
+      const res = await fetch(`/api/v1/teams/${team.id}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      const json = (await res.json()) as ApiResponse<unknown>;
+      if (!res.ok || !json.ok) {
+        setFeedback({ type: "error", text: !json.ok ? json.error.message : "删除失败" });
+        return;
+      }
+      await onTeamsChange();
+      setFeedback({ type: "ok", text: `已安全删除空课题组 [${team.code}]` });
+    } catch {
+      setFeedback({ type: "error", text: "网络异常，删除课题组失败" });
+    } finally {
+      setDeletingId(null);
     }
-    await onTeamsChange();
-    setFeedback({ type: "ok", text: `已安全删除空课题组 [${team.code}]` });
   }
 
   return (
@@ -95,6 +104,7 @@ export function TeamManager({ currentUser, teams, onTeamsChange }: TeamManagerPr
 
       {feedback && (
         <div
+          role="alert"
           className={`rounded-lg border px-4 py-2.5 text-sm ${
             feedback.type === "error"
               ? "border-rose-200 bg-rose-50 text-rose-700"
@@ -187,8 +197,8 @@ export function TeamManager({ currentUser, teams, onTeamsChange }: TeamManagerPr
         </form>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <table className="w-full text-left text-sm">
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <table className="min-w-[640px] w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
             <tr>
               <th className="px-4 py-3">编号</th>
@@ -232,8 +242,9 @@ export function TeamManager({ currentUser, teams, onTeamsChange }: TeamManagerPr
                       </button>
                       <button
                         type="button"
+                        disabled={deletingId === t.id}
                         onClick={() => handleDelete(t)}
-                        className="rounded border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                        className="rounded border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 disabled:opacity-40"
                         title="仅空组可删（Restrict 防误删）"
                       >
                         <Trash2 className="h-3.5 w-3.5" />

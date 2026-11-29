@@ -24,26 +24,27 @@
 
 | 工具名称 | 提供方/来源 | 用途概述 |
 | --- | --- | --- |
-| Antigravity（主协作 Agent） | Google DeepMind | 需求分析与方案设计、分阶段代码实现、类型检查/构建/接口回归验证、文档撰写 |
-| Antigravity 独立红队子代理（`adversarial_design_reviewer`） | Google DeepMind | 编码前独立对抗式交叉审查（RBAC/CSRF/JWT 安全、Next.js 16 与 SQLite 落地坑点、过度设计裁剪） |
+| Antigravity（主协作 Agent） | Google DeepMind | 需求分析与方案设计、分阶段代码初稿生成与重构、构建/单测/端到端回归验证、文档撰写 |
+| Antigravity 独立对抗评审子代理（`adversarial_design_reviewer` / `adversarial_course_grader`） | Google DeepMind | 编码前设计红队审查与编码后全库严苛代码/安全/交互对抗审查与评分 |
+| Antigravity 浏览器子代理（`browser`） | Google DeepMind | 本地生产服务实机交互巡检与界面截图采集 |
 
 ## 四、使用明细
 
 | 对应模块/文件 | 用途（解决了什么问题） | 提示词或交互要点 | 采用程度 |
 | --- | --- | --- | --- |
-| 设计蓝图与 `docs/ai-audit-log.md` | 制定 LabFlow Web 工程设计并通过独立红队子代理完成五维对抗交叉审查，修订 v2.0 架构 | 要求结合 2026 课程讲义做工程设计，并创建只读对抗子代理挑刺修复 P0/P1/P2 问题 | 修改后采用 |
-| `package.json`, `next.config.ts`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/components/Navbar.tsx` | 搭建 Next.js 16 + TS 严格模式 + Tailwind v4 基础工程与纯静态 SSG 首页 | 锁定 `prisma@6.19.3`，根布局不调 `cookies()`，登录态隔离至 `AuthNavStatus.tsx` 保卫 `/` 的 `○ (Static)` | 修改后采用 |
-| `prisma/schema.prisma`, `prisma/seed.ts`, `src/lib/prisma.ts`, `src/app/api/v1/health/route.ts` | 建立 4 表 `Restrict` 关系模型、幂等 `upsert` 种子数据、SQLite WAL 模式初始化与健康探针 | 按红队建议将核心外键由 `Cascade` 改为 `Restrict`，防止级联误删课题组资产 | 修改后采用 |
-| `src/lib/auth.ts`, `src/lib/validators.ts`, `src/app/api/v1/auth/*`, `src/components/LoginForm.tsx` | 实现 bcrypt 加盐哈希、瘦身 JWT 实时回表、无回退双通道鉴权、封闭式 Origin CSRF 与 `/login` | 落实红队 P0-5：默认仅种 `HttpOnly` Cookie、遇 `Authorization` 头绝不回退 Cookie、注册强制 `MEMBER` | 修改后采用 |
-| `src/services/team.service.ts`, `src/services/task.service.ts`, `src/app/api/v1/teams/*`, `src/app/api/v1/users/route.ts`, `src/app/api/v1/tasks/*` | 实现课题组防误删 CRUD、脱敏同组成员接口、严格 RBAC 任务接口（含逾期/48h/增量筛选） | `GET /tasks` 强制登录，禁止普通成员跨组创建或非创建者删任务，删除返审计回执 | 修改后采用 |
-| `src/app/teams/page.tsx`, `src/app/workspace/page.tsx`, `src/components/TaskBoard.tsx`, `src/components/TeamManager.tsx`, `src/components/WorkspaceClient.tsx` | 实现实时 SSR `/teams` 页面与 CSR `/workspace` 三列任务看板及管理员面板 | 显式导出 `dynamic = "force-dynamic"` 防构建期冻死数据，验证右键源码直出 HTML | 修改后采用 |
-| `src/services/doc.service.ts`, `src/app/api/v1/docs/*`, `src/components/MarkdownView.tsx`, `src/components/DocEditor.tsx`, `src/app/docs/*` | 实现私有文档隔离检索、不可变 ASCII `slug`、安全 Markdown 渲染（防 XSS 与协议注入）与编辑/预览双 Tab 工作台 | 禁用 `rehype-raw` + `urlTransform` 协议白名单 + 正文限长 50k；采用精简编辑/预览双 Tab | 修改后采用 |
-| `docs/api.http`, `README.md` | 编写覆盖全部安全与业务场景的 HTTP Client 验证集与含 Mermaid 图谱的完整项目文档 | 对齐《平时成绩与作业说明》三大必写章节（需求分析、方案设计、运行说明） | 修改后采用 |
+| 工程设计蓝图与 `docs/ai-audit-log.md` | **AI 生成初稿**：制定 LabFlow Web 架构，经独立红队子代理多轮对抗审查后持续修订定稿 | 结合 2026 课程讲义做工程设计，显式要求拉起对抗式子代理挑毛病并逐轮闭环修复 | 修改后采用 |
+| `package.json`, `next.config.ts`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/components/Navbar.tsx`, `src/components/NavLinks.tsx` | **AI 生成初稿**：搭建 Next.js 16 + TS 严格模式 + Tailwind v4 基础工程、纯 SSG 首页与客户端路由高亮岛 | 锁定 `prisma@6.19.3`，根布局不调 `cookies()`，将导航激活态与登录态隔离进微型客户端岛以保卫 `/` 的 `○ (Static)` | 修改后采用 |
+| `prisma/schema.prisma`, `prisma/seed.ts`, `src/lib/prisma.ts`, `src/app/api/v1/health/route.ts` | **AI 生成初稿**：建立 4 表 `Restrict` 模型、幂等种子数据、单飞 SQLite WAL 锁与健康探针 | 经红队审查将核心外键由 `Cascade` 改 `Restrict`，补齐冷启动单飞锁并清洗演示文案 | 修改后采用 |
+| `src/lib/auth.ts`, `src/lib/validators.ts`, `src/app/api/v1/auth/*`, `src/components/LoginForm.tsx` | **AI 生成初稿**：实现 bcrypt 加盐、瘦身 JWT 实时回表、双通道鉴权、封闭式 CSRF 与 `/login` | 经实机 E2E 与 Round 1 代码对抗审计两次加固：按 `TRUST_PROXY` 隔离反代头、无条件保护 `/logout` CSRF、严格正整数防布尔强转 | 修改后采用 |
+| `src/services/team.service.ts`, `src/services/task.service.ts`, `src/app/api/v1/teams/*`, `src/app/api/v1/users/route.ts`, `src/app/api/v1/tasks/*` | **AI 生成初稿**：实现课题组防误删 CRUD、脱敏同组成员接口、严格 RBAC 任务接口 | 修复 SQLite `dueDate NULLS LAST` 排序与 `/users` 跨组 `403` 一致性，删除接口返回审计回执 | 修改后采用 |
+| `src/app/teams/page.tsx`, `src/app/workspace/page.tsx`, `src/components/TaskBoard.tsx`, `src/components/TeamManager.tsx`, `src/components/WorkspaceClient.tsx` | **AI 生成初稿**：实现实时 SSR `/teams` 与 `/workspace` 三列任务看板（含编辑弹窗/防抖搜索/管理员筛选） | 按 Round 1 审查补齐任务编辑弹窗、300ms 搜索防抖 + `AbortController`、防连点锁、窄屏表格滚动与中文流转文案 | 修改后采用 |
+| `src/services/doc.service.ts`, `src/app/api/v1/docs/*`, `src/lib/markdown-url.ts`, `src/components/MarkdownView.tsx`, `src/components/DocEditor.tsx`, `src/app/docs/*`, `src/app/not-found.tsx` | **AI 生成初稿**：实现私有文档隔离、加密随机 ASCII `slug`、安全 Markdown 渲染、编辑/预览工作台与中文 404 | 按 Round 1 审查补齐 `//evil.com` 协议相对外链拦截、标题降级保卫单页唯一 `<h1>`、非作者只读模式与 `/docs` 组合筛选 | 修改后采用 |
+| `scripts/unit.test.ts`, `scripts/verify-e2e.mjs`, `docs/api.http`, `README.md` | **AI 生成初稿**：沉淀单元测试与 20 项实机端到端安全回归脚本，补齐接口测试集与实机截图文档 | 修正初稿 README 虚标“拖拽”描述，补全 `api.http` 缺失用例与 Windows 一键复现命令 | 修改后采用 |
 
 ### 关键路径多 Agent 交叉审核与实机验证说明（呼应讲义 1.5.4）
-1. **编码前多 Agent 对抗审查**：详见 [docs/ai-audit-log.md](docs/ai-audit-log.md)，独立只读子代理提前拦截了 RBAC 越权、`Cascade` 与 `409` 冲突、JWT 脏权限与 CSRF 绕过、Next.js 16 假 SSR 及 Windows `standalone` 报错等 13 项高危问题。
-2. **全链路构建与实机接口验证**：执行 `tsc --noEmit`、`next build` 验证路由表静态/动态分离，并针对运行中的服务执行了登录、Bearer/Cookie 隔离、CSRF 拦截、跨组写 `403`、非空课题组删除 `409`、私有文档隔离及 XSS 转义的实机自动化回归测试。
-3. **版本提交说明**：按本人授权，AI 协助在本地按 5 个功能阶段完成分支代码生成与构建验证，并推送至本人 GitHub 仓库（`saayaya/labflow-web`）；本人已在提交课程云盘前逐一核验核心代码逻辑与提交记录并承担全部责任。
+1. **三轮独立审查闭环**：完整审计记录见 [docs/ai-audit-log.md](docs/ai-audit-log.md)——涵盖编码前设计红队评审（拦截 8 项 P0 + 5 项 P1）、生产构建实机回归抓 Bug、以及编码后全库严苛对抗评分审查（Round 1 检出 1 项 P0 + 7 项 P1 并逐条落地修复）。
+2. **可复现自动化验证**：测试代码已全部沉淀进仓库，评阅者可直接运行 `npm run typecheck`、`npm test`、`npm run build` 与 `npm run test:e2e`（20 项实机端到端校验）复现全部结果。
+3. **开发与版本管理说明**：本项目代码初稿与分阶段集成均在本人明确指令与全程监督下借助 AI 协作完成（包括按本人授权配置 Git 并推送至本人 GitHub 仓库 `saayaya/labflow-web`）；本人已核验架构设计、安全防线与全部核心模块逻辑，对提交物承担全部责任并可在答辩抽查中逐一解释。
 
 ## 五、可解释性确认
 

@@ -40,11 +40,21 @@ body {
 }
 
 .md-prose h3 {
-  font-size: 1.1rem;
+  font-size: 1.12rem;
   font-weight: 600;
-  margin-top: 1.25rem;
-  margin-bottom: 0.5rem;
+  margin-top: 1.35rem;
+  margin-bottom: 0.55rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid #f1f5f9;
   color: #1e293b;
+}
+
+.md-prose h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
+  color: #334155;
 }
 
 .md-prose p {

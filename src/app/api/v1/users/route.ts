@@ -1,5 +1,5 @@
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
-import { handleApiError, okResponse, parsePositiveIntId } from "@/lib/api-response";
+import { AppError, handleApiError, okResponse, parsePositiveIntId } from "@/lib/api-response";
 import { requireAuth } from "@/lib/auth";
 import type { SafeUserDTO, UserRole } from "@/types/api";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 /**
  * 脱敏成员列表（供任务指派下拉框与作业 2 Agent 使用）：
  * - ADMIN 可查看全部成员（支持 ?teamId= 筛选）
- * - MEMBER 仅可查看同组成员最小投影（严禁返回 passwordHash）
+ * - MEMBER 仅可查看同组成员最小投影；若显式传跨组 teamId 直接返回 403（与 /tasks 语义一致）
  */
 export async function GET(req: Request) {
   try {
@@ -23,6 +23,12 @@ export async function GET(req: Request) {
         targetTeamId = parsePositiveIntId(rawTeamId, "teamId");
       }
     } else {
+      if (rawTeamId) {
+        const requested = parsePositiveIntId(rawTeamId, "teamId");
+        if (requested !== user.teamId) {
+          throw new AppError(403, "FORBIDDEN", "普通成员无权查看其他课题组的成员名单");
+        }
+      }
       targetTeamId = user.teamId;
     }
 

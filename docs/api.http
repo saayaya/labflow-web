@@ -18,7 +18,19 @@ GET {{baseUrl}}/api/v1/tasks
 ### 5. 安全校验：未登录直访私有文档 -> 期望 401 UNAUTHORIZED
 GET {{baseUrl}}/api/v1/docs/comm-01-internal-meeting-memo
 
-### 6. 管理员登录（显式 includeToken: true，供 API/作业2 Agent 获取 Bearer JWT）
+### 6. 安全校验：新用户注册 Mass Assignment 防提权（传入 role=ADMIN，后端强制创建 MEMBER）
+POST {{baseUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "demo-reg-test@shu.edu.cn",
+  "name": "测试新同学",
+  "password": "DemoUser123!",
+  "teamId": 1,
+  "role": "ADMIN"
+}
+
+### 7. 管理员登录（显式 includeToken: true，供 API/作业2 Agent 获取 Bearer JWT）
 # @name adminLogin
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
@@ -32,7 +44,7 @@ Content-Type: application/json
 ###
 @adminToken = {{adminLogin.response.body.data.token}}
 
-### 7. 普通成员登录（COMM-01 组）
+### 8. 普通成员登录（COMM-01 组）
 # @name studentLogin
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
@@ -46,15 +58,19 @@ Content-Type: application/json
 ###
 @studentToken = {{studentLogin.response.body.data.token}}
 
-### 8. 验证实时身份查询 (/api/v1/auth/me)
+### 9. 验证实时身份查询 (/api/v1/auth/me)
 GET {{baseUrl}}/api/v1/auth/me
 Authorization: Bearer {{studentToken}}
 
-### 9. 安全校验：伪造 Bearer Token（即使带 Cookie 也绝不静默回退）-> 期望 401
+### 10. 安全校验：伪造 Bearer Token（绝不静默回退 Cookie）-> 期望 401
 GET {{baseUrl}}/api/v1/auth/me
 Authorization: Bearer invalid.jwt.token
 
-### 10. 安全校验：普通成员尝试跨课题组（teamId=2）创建任务 -> 期望 403 FORBIDDEN
+### 11. 安全校验：登出接口无 Origin 头 + 伪造 Authorization 头 -> 期望 403 CSRF 拦截
+POST {{baseUrl}}/api/v1/auth/logout
+Authorization: fake-header
+
+### 12. 安全校验：普通成员尝试跨课题组（teamId=2）创建任务或查成员 -> 期望 403 FORBIDDEN
 POST {{baseUrl}}/api/v1/tasks
 Authorization: Bearer {{studentToken}}
 Content-Type: application/json
@@ -64,19 +80,51 @@ Content-Type: application/json
   "teamId": 2
 }
 
-### 11. 查询本组及个人任务（支持 overdue / dueBefore / updatedAfter 供作业2 MCP 消费）
+###
+GET {{baseUrl}}/api/v1/users?teamId=2
+Authorization: Bearer {{studentToken}}
+
+### 13. 任务完整闭环：新建 -> PATCH 编辑 -> DELETE 清理（含逾期查询）
 GET {{baseUrl}}/api/v1/tasks?overdue=true
 Authorization: Bearer {{studentToken}}
 
-### 12. 获取同组脱敏成员列表（用于任务指派）
+###
+# @name newTask
+POST {{baseUrl}}/api/v1/tasks
+Authorization: Bearer {{studentToken}}
+Content-Type: application/json
+
+{
+  "title": "HTTP Client 闭环验证任务",
+  "priority": "MEDIUM"
+}
+
+###
+@tempTaskId = {{newTask.response.body.data.id}}
+
+PATCH {{baseUrl}}/api/v1/tasks/{{tempTaskId}}
+Authorization: Bearer {{studentToken}}
+Content-Type: application/json
+
+{
+  "title": "HTTP Client 闭环验证任务（已编辑）",
+  "status": "IN_PROGRESS",
+  "priority": "HIGH"
+}
+
+###
+DELETE {{baseUrl}}/api/v1/tasks/{{tempTaskId}}
+Authorization: Bearer {{studentToken}}
+
+### 14. 获取同组脱敏成员列表（用于任务指派）
 GET {{baseUrl}}/api/v1/users
 Authorization: Bearer {{studentToken}}
 
-### 13. 安全校验：管理员尝试删除非空课题组（COMM-01, id=1）-> 期望 409 CONFLICT (Restrict 防误删)
+### 15. 安全校验：管理员尝试删除非空课题组（COMM-01, id=1）-> 期望 409 CONFLICT (Restrict 防误删)
 DELETE {{baseUrl}}/api/v1/teams/1
 Authorization: Bearer {{adminToken}}
 
-### 14. 新建空课题组 -> 更新 -> 安全删除（带审计回执）
+### 16. 空课题组完整闭环：POST 新建 -> PUT 幂等更新 -> DELETE 安全删除（带审计回执）
 # @name newTeam
 POST {{baseUrl}}/api/v1/teams
 Authorization: Bearer {{adminToken}}
@@ -92,10 +140,22 @@ Content-Type: application/json
 ###
 @tempTeamId = {{newTeam.response.body.data.id}}
 
+PUT {{baseUrl}}/api/v1/teams/{{tempTeamId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "code": "TEST-99",
+  "name": "临时验收测试组（PUT 已更新）",
+  "location": "东区翔英楼",
+  "description": "验证 PUT 全量幂等替换"
+}
+
+###
 DELETE {{baseUrl}}/api/v1/teams/{{tempTeamId}}
 Authorization: Bearer {{adminToken}}
 
-### 15. 发布 Markdown 文档（自动生成纯 ASCII 不可变 slug + XSS 测试载荷）
+### 17. 文档完整闭环：POST 自动 ASCII Slug + XSS/协议相对外链测试 -> PATCH 更新 -> GET -> DELETE
 # @name newDoc
 POST {{baseUrl}}/api/v1/docs
 Authorization: Bearer {{studentToken}}
@@ -105,13 +165,21 @@ Content-Type: application/json
   "title": "中文标题自动生成安全 Slug 测试",
   "tags": ["测试", "安全"],
   "isPublic": true,
-  "contentMd": "# 安全测试\n\n<script>alert('xss')</script>\n\n[危险链接](javascript:alert(1))\n\n[合法外链](https://nextjs.org)"
+  "contentMd": "## 安全测试\n\n<script>alert('xss')</script>\n\n[危险协议](javascript:alert(1))\n\n[协议相对外链](//evil.com/phish)\n\n[合法外链](https://nextjs.org)"
 }
 
 ###
 @tempDocSlug = {{newDoc.response.body.data.slug}}
 
-### 16. 读取并清理测试文档（验证 DELETE 审计回执）
+PATCH {{baseUrl}}/api/v1/docs/{{tempDocSlug}}
+Authorization: Bearer {{studentToken}}
+Content-Type: application/json
+
+{
+  "title": "中文标题自动生成安全 Slug 测试（已修订）"
+}
+
+###
 GET {{baseUrl}}/api/v1/docs/{{tempDocSlug}}
 
 ###

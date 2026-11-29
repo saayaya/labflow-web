@@ -1,5 +1,5 @@
 import "server-only";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/api-response";
 import { generateSafeAsciiSlug, normalizeWrapTags, unwrapTags } from "@/lib/validators";
@@ -59,12 +59,34 @@ function serializeDetail(d: DocWithRelations): DocDetailDTO {
   };
 }
 
+function buildVisibilityWhere(user: SafeUserDTO | null): Prisma.KnowledgeDocWhereInput | undefined {
+  if (!user) return { isPublic: true };
+  if (user.role === "ADMIN") return undefined;
+  return {
+    OR: [{ isPublic: true }, { authorId: user.id }, { teamId: user.teamId }],
+  };
+}
+
 export interface ListDocsFilter {
   q?: string;
   tag?: string;
   teamId?: number;
   updatedAfter?: Date;
   limit?: number;
+}
+
+/**
+ * 提取当前用户可见文档池的全部标签（供 /docs 页保持稳定标签栏，选中单标签后不丢失其他标签）。
+ */
+export async function listVisibleTags(user: SafeUserDTO | null): Promise<string[]> {
+  await ensureSqlitePragmas();
+  const rows = await prisma.knowledgeDoc.findMany({
+    where: buildVisibilityWhere(user),
+    select: { tags: true },
+    orderBy: { updatedAt: "desc" },
+    take: 200,
+  });
+  return Array.from(new Set(rows.flatMap((r) => unwrapTags(r.tags)))).slice(0, 20);
 }
 
 export async function listDocs(
@@ -75,14 +97,8 @@ export async function listDocs(
   const limit = Math.min(Math.max(filter.limit ?? 20, 1), 100);
   const andConditions: Prisma.KnowledgeDocWhereInput[] = [];
 
-  // 严格私有文档隔离：杜绝未登录或跨组成员通过列表接口拖库
-  if (!user) {
-    andConditions.push({ isPublic: true });
-  } else if (user.role !== "ADMIN") {
-    andConditions.push({
-      OR: [{ isPublic: true }, { authorId: user.id }, { teamId: user.teamId }],
-    });
-  }
+  const visibility = buildVisibilityWhere(user);
+  if (visibility) andConditions.push(visibility);
 
   if (filter.teamId !== undefined) {
     andConditions.push({ teamId: filter.teamId });
@@ -91,7 +107,6 @@ export async function listDocs(
   if (filter.tag && filter.tag.trim()) {
     const cleanTag = filter.tag.trim().replace(/[,，]/g, "");
     if (cleanTag) {
-      // 配合入库包裹格式 ",tag1,tag2," 做精确标签匹配，避免 AI 误命中 EMAIL
       andConditions.push({ tags: { contains: `,${cleanTag},` } });
     }
   }
@@ -180,23 +195,36 @@ export async function createDoc(
     throw new AppError(400, "VALIDATION_ERROR", "目标课题组不存在");
   }
 
-  const finalSlug = input.slug ?? generateSafeAsciiSlug(input.title);
   const wrappedTags = normalizeWrapTags(input.tags);
+  const maxAttempts = input.slug ? 1 : 3;
 
-  const created = await prisma.knowledgeDoc.create({
-    data: {
-      slug: finalSlug,
-      title: input.title,
-      contentMd: input.contentMd,
-      tags: wrappedTags,
-      isPublic: input.isPublic,
-      teamId: targetTeamId,
-      authorId: user.id,
-    },
-    include: docInclude,
-  });
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const finalSlug = input.slug ?? generateSafeAsciiSlug(input.title);
+    try {
+      const created = await prisma.knowledgeDoc.create({
+        data: {
+          slug: finalSlug,
+          title: input.title,
+          contentMd: input.contentMd,
+          tags: wrappedTags,
+          isPublic: input.isPublic,
+          teamId: targetTeamId,
+          authorId: user.id,
+        },
+        include: docInclude,
+      });
+      return serializeDetail(created);
+    } catch (err) {
+      const isSlugCollision =
+        err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
+      if (!input.slug && isSlugCollision && attempt < maxAttempts) {
+        continue;
+      }
+      throw err;
+    }
+  }
 
-  return serializeDetail(created);
+  throw new AppError(500, "INTERNAL_ERROR", "文档标识生成失败，请稍后重试");
 }
 
 /**
