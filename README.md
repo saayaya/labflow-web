@@ -5,14 +5,26 @@
 
 ---
 
-## 一、需求分析
+## 一、界面实机效果预览
 
-### 1.1 业务背景与痛点
+| 首页（纯 SSG `○ Static`） | 课题组展示（实时 SSR `ƒ Dynamic`） |
+| :---: | :---: |
+| ![首页预览](docs/screenshots/01-home.png) | ![课题组 SSR 预览](docs/screenshots/02-teams-ssr.png) |
+
+| 协作工作台（三列任务看板与逾期提醒） | Markdown 知识文档（SSR 安全渲染） |
+| :---: | :---: |
+| ![任务看板预览](docs/screenshots/03-workspace-board.png) | ![Markdown 文档预览](docs/screenshots/04-doc-detail.png) |
+
+---
+
+## 二、需求分析
+
+### 2.1 业务背景与痛点
 高校课程小组与科研课题组在协作推进项目时，常见痛点包括：任务分工散落在聊天记录中难以追踪逾期状态、实验踩坑与课程笔记零散在个人本地文件夹缺乏统一检索与权限边界。
 
 本项目从课程讲义 3.7 节“部门管理系统（`dept`）”演进升级而来，将单表增删改查扩展为贴合校园真实场景的四表协同动态网站，并为后续作业 2（AI Agent / MCP 工具链）预留稳定的 RESTful API 契约。
 
-### 1.2 用户角色与权限边界（RBAC）
+### 2.2 用户角色与权限边界（RBAC）
 
 | 角色 | 业务权限范围 |
 | :--- | :--- |
@@ -22,9 +34,9 @@
 
 ---
 
-## 二、方案设计
+## 三、方案设计
 
-### 2.1 系统分层架构（对照讲义 3.7.6 三层同构）
+### 3.1 系统分层架构（对照讲义 3.7.6 三层同构）
 
 ```mermaid
 flowchart TB
@@ -51,7 +63,7 @@ flowchart TB
     ORM --> DB
 ```
 
-### 2.2 页面级渲染策略选型（新鲜度—速度—成本权衡）
+### 3.2 页面级渲染策略选型（新鲜度—速度—成本权衡）
 
 | 路由 | 渲染策略 | `next build` 标志 | 设计依据与验证方式 |
 | :--- | :--- | :--- | :--- |
@@ -59,7 +71,7 @@ flowchart TB
 | `/teams`、`/docs`、`/docs/[slug]` | **SSR** | `ƒ (Dynamic)` | 显式声明 `export const dynamic = "force-dynamic"`，避免构建期冻结数据；右键“查看网页源代码”可直接看到服务端直出的真实业务 HTML |
 | `/workspace` | **SSR 鉴权 + CSR 交互岛** | `ƒ (Dynamic)` | 服务端校验 Cookie 未登录即重定向 `/login?next=/workspace`；看板拖拽推进与 Markdown 编辑/预览在客户端水合执行 |
 
-### 2.3 数据库 ER 模型（4 表 `onDelete: Restrict` 防误删）
+### 3.3 数据库 ER 模型（4 表 `onDelete: Restrict` 防误删）
 
 ```mermaid
 erDiagram
@@ -107,7 +119,7 @@ erDiagram
     }
 ```
 
-### 2.4 纵深安全与工程加固清单
+### 3.4 纵深安全与工程加固清单
 1. **密码与认证**：`bcryptjs` 加盐哈希；JWT 载荷仅存 `{ sub: String(user.id) }`，验签后实时回查 SQLite 获取最新角色与组归属，彻底消除 24h 脏权限窗口；`JWT_SECRET` 强校验 `>= 32` 位无弱默认值。
 2. **双通道隔离与 CSRF 防护**：浏览器默认仅种 `HttpOnly; SameSite=Lax` Cookie，不暴露明文 JWT；请求携带 `Authorization` 头时严格仅走 Bearer 通道，失败直接返回 `401` 绝不静默回退 Cookie；Cookie 写操作强制要求 `Origin`/`Referer` 精确同源且 `Content-Type: application/json`。
 3. **RBAC 与防 IDOR**：注册接口硬编码 `role = "MEMBER"` 防提权；普通成员创建任务/文档强制限定本组；删除任务仅限创建者或管理员；列表接口对未登录与跨组私有文档严格隔离并仅返回 200 字 `excerpt`。
@@ -116,7 +128,7 @@ erDiagram
 
 ---
 
-## 三、RESTful API 契约速查
+## 四、RESTful API 契约速查
 
 | 方法 | 路径 | 权限 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -137,13 +149,13 @@ erDiagram
 
 ---
 
-## 四、本地运行与验证说明
+## 五、本地运行与验证说明
 
-### 4.1 环境要求
+### 5.1 环境要求
 - Node.js `>= 22.x`（推荐 24.x LTS）与 `npm`
 - 无需安装 MySQL/PostgreSQL，SQLite 驱动随 Prisma 自带
 
-### 4.2 四步一键启动
+### 5.2 四步一键启动
 
 ```bash
 # 1. 安装依赖（国内网络建议先配置 npm config set registry https://registry.npmmirror.com）
@@ -162,20 +174,20 @@ npm run dev
 
 打开浏览器访问 `http://localhost:3000`。
 
-### 4.3 内置演示账号（密码均经 bcrypt 加盐入库）
+### 5.3 内置演示账号（密码均经 bcrypt 加盐入库）
 - **系统管理员 (`ADMIN`)**：`admin@shu.edu.cn` / `Admin123!`
 - **课题组成员 (`MEMBER`, `COMM-01`)**：`student@shu.edu.cn` / `Student123!`
 - **作业 2 Agent 最小权限成员 (`MEMBER`, `AI-02`)**：`agent@shu.edu.cn` / `Agent123!`
 
 *(注：登录页的快捷填充按钮由 `NEXT_PUBLIC_DEMO_MODE=true` 控制，部署生产环境时将其设为 `false` 即可彻底隐藏。)*
 
-### 4.4 验证清单
+### 5.4 验证清单
 1. **SSG/SSR 验证**：运行 `npm run build` 观察路由表——`/` 为 `○ (Static)`，`/teams` 与 `/docs` 为 `ƒ (Dynamic)`；浏览器打开 `/teams` 右键“查看网页源代码”，可直接看到 `COMM-01`、`AI-02` 真实 HTML。
 2. **接口与安全验证**：使用 VS Code REST Client 或 JetBrains HTTP Client 打开 `docs/api.http`，依次点击发送，验证 `401` 拦截、跨组投毒 `403`、非空课题组删除 `409` 及 XSS 脚本转义。
 
 ---
 
-## 五、AI 协作与工程规范说明
+## 六、AI 协作与工程规范说明
 
 - 完整提交历史按 `main` + `feature/*` 分支与约定式提交（Conventional Commits）分阶段推进，`.env` 与 `prisma/*.db*` 严格排除在版本控制之外。
 - 编码前通过独立对抗式评审子代理完成安全、Next.js 16/SQLite 落地与防过度设计红队审阅，完整过程记录于 [docs/ai-audit-log.md](docs/ai-audit-log.md) 与根目录 [AI_USAGE.md](AI_USAGE.md)。
