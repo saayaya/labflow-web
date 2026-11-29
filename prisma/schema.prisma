@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL") // 锁定 "file:./dev.db"（物理文件位于 prisma/dev.db）
+}
+
+model Team {
+  id          Int            @id @default(autoincrement())
+  code        String         @unique // 对应讲义 deptno 概念，如 "COMM-01"
+  name        String
+  location    String         @default("未指定")
+  description String         @default("")
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  members User[]
+  tasks   Task[]
+  docs    KnowledgeDoc[]
+}
+
+model User {
+  id           Int            @id @default(autoincrement())
+  email        String         @unique // 写入与查询一律 .trim().toLowerCase()
+  name         String
+  passwordHash String
+  role         String         @default("MEMBER") // "MEMBER" | "ADMIN"（ADMIN 为全局系统管理员）
+  teamId       Int
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  team          Team           @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  assignedTasks Task[]         @relation("TaskAssignee")
+  createdTasks  Task[]         @relation("TaskCreator")
+  docs          KnowledgeDoc[]
+
+  @@index([teamId])
+}
+
+model Task {
+  id          Int       @id @default(autoincrement())
+  title       String
+  description String    @default("")
+  status      String    @default("TODO")   // "TODO" | "IN_PROGRESS" | "DONE"
+  priority    String    @default("MEDIUM") // "LOW" | "MEDIUM" | "HIGH"
+  dueDate     DateTime?
+  teamId      Int
+  creatorId   Int
+  assigneeId  Int?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  team     Team  @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  creator  User  @relation("TaskCreator", fields: [creatorId], references: [id], onDelete: Restrict)
+  assignee User? @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@index([teamId, status])
+  @@index([dueDate])
+  @@index([updatedAt])
+}
+
+model KnowledgeDoc {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique // 纯 ASCII 不可变短标识，如 "nextjs-ssr-guide-a1b2"
+  title     String
+  contentMd String
+  tags      String   @default("") // 规范化包裹格式 ",Next.js,Prisma,"，空标签存 ""
+  isPublic  Boolean  @default(true)
+  teamId    Int
+  authorId  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  team   Team @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([teamId, isPublic])
+  @@index([updatedAt])
+}
