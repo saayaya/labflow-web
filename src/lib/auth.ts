@@ -10,6 +10,10 @@ import type { SafeUserDTO, UserRole } from "@/types/api";
 export const AUTH_COOKIE_NAME = "labflow_token";
 const TOKEN_TTL_SECONDS = 60 * 60 * 24; // 24h
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const PLACEHOLDER_SECRET_PREFIX = "replace-with-";
+
+let warnedPlaceholderSecret = false;
 
 function getJwtSecretBytes(): Uint8Array {
   const secret = process.env.JWT_SECRET;
@@ -18,7 +22,49 @@ function getJwtSecretBytes(): Uint8Array {
       "FATAL: 环境变量 JWT_SECRET 缺失或长度小于 32 位，拒绝使用不安全的默认密钥。"
     );
   }
+  if (secret.startsWith(PLACEHOLDER_SECRET_PREFIX) && !warnedPlaceholderSecret) {
+    warnedPlaceholderSecret = true;
+    console.warn(
+      "[auth] WARNING: 检测到 JWT_SECRET 仍为 .env.example 占位字符串，上线前务必替换为随机高熵密钥。"
+    );
+  }
   return new TextEncoder().encode(secret);
+}
+
+function isTrustProxyEnabled(): boolean {
+  return process.env.TRUST_PROXY === "true";
+}
+
+/**
+ * 推导当前请求的真实传输协议（http / https）：
+ * - 仅在显式配置 TRUST_PROXY=true 时才读取 x-forwarded-proto 首段，防御直连场景客户端伪造反代头；
+ * - 否则仅依据 req.url 的真实协议，不与 APP_ORIGIN 混耦合。
+ */
+function getRequestProtocol(req?: Request): "http" | "https" {
+  if (req) {
+    if (isTrustProxyEnabled()) {
+      const forwardedProto = req.headers
+        .get("x-forwarded-proto")
+        ?.split(",")[0]
+        ?.trim()
+        .toLowerCase();
+      if (forwardedProto === "https") return "https";
+      if (forwardedProto === "http") return "http";
+    }
+    try {
+      const urlProto = new URL(req.url).protocol;
+      if (urlProto === "https:") return "https";
+    } catch {
+      // ignore malformed url
+    }
+  }
+  return "http";
+}
+
+function shouldUseSecureCookie(req?: Request): boolean {
+  if (getRequestProtocol(req) === "https") return true;
+  if (process.env.COOKIE_SECURE === "true") return true;
+  return false;
 }
 
 export async function hashPassword(plain: string): Promise<string> {
@@ -65,18 +111,6 @@ export async function verifyAuthToken(token: string): Promise<number> {
   }
 }
 
-function shouldUseSecureCookie(req?: Request): boolean {
-  if (process.env.APP_ORIGIN?.toLowerCase().startsWith("https://")) {
-    return true;
-  }
-  if (req) {
-    const forwardedProto = req.headers.get("x-forwarded-proto")?.toLowerCase();
-    if (forwardedProto === "https") return true;
-    if (req.url.toLowerCase().startsWith("https://")) return true;
-  }
-  return false;
-}
-
 export function attachAuthCookie(res: NextResponse, token: string, req?: Request): void {
   res.cookies.set(AUTH_COOKIE_NAME, token, {
     httpOnly: true,
@@ -98,31 +132,50 @@ export function clearAuthCookie(res: NextResponse, req?: Request): void {
 }
 
 /**
- * 封闭式 CSRF 校验：Cookie 通道写操作必须携带 Origin 或 Referer 且与站点 Origin 精确等值匹配。
+ * 封闭式 CSRF 同源校验（已加固 P0-1）：
+ * 1. 默认直连模式绝不信任 X-Forwarded-Host / X-Forwarded-Proto（仅在 TRUST_PROXY=true 时读取）；
+ * 2. 仅将 APP_ORIGIN、req.url 自身源，以及受限的本机/配置 Host 纳入精确 Origin 白名单；
+ * 3. Cookie 写操作必须携带 Origin 或 Referer，且精确等值命中白名单，否则一律 403。
  */
 export function assertSameOriginForCookieMutation(req: Request): void {
   if (!MUTATION_METHODS.has(req.method.toUpperCase())) return;
 
   const allowedOrigins = new Set<string>();
+  const reqProto = getRequestProtocol(req);
+  let appOriginUrl: URL | null = null;
+
+  if (process.env.APP_ORIGIN) {
+    try {
+      appOriginUrl = new URL(process.env.APP_ORIGIN);
+      allowedOrigins.add(appOriginUrl.origin);
+    } catch {
+      // ignore invalid APP_ORIGIN
+    }
+  }
+
   try {
     allowedOrigins.add(new URL(req.url).origin);
   } catch {
     // ignore malformed req.url
   }
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  if (host) {
-    const proto = shouldUseSecureCookie(req) ? "https" : "http";
+
+  // 仅允许在 TRUST_PROXY=true 时采用 x-forwarded-host；直连模式只读 host 并限定为本机或 APP_ORIGIN 同主机
+  const rawHost = isTrustProxyEnabled()
+    ? (req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ?? req.headers.get("host"))
+    : req.headers.get("host");
+
+  if (rawHost) {
     try {
-      allowedOrigins.add(new URL(`${proto}://${host}`).origin);
+      const candidate = new URL(`${reqProto}://${rawHost}`);
+      const isAllowedHost =
+        isTrustProxyEnabled() ||
+        LOCAL_HOSTNAMES.has(candidate.hostname.toLowerCase()) ||
+        (appOriginUrl !== null && candidate.hostname.toLowerCase() === appOriginUrl.hostname.toLowerCase());
+      if (isAllowedHost) {
+        allowedOrigins.add(candidate.origin);
+      }
     } catch {
-      // ignore invalid host header
-    }
-  }
-  if (process.env.APP_ORIGIN) {
-    try {
-      allowedOrigins.add(new URL(process.env.APP_ORIGIN).origin);
-    } catch {
-      // ignore invalid APP_ORIGIN
+      // ignore malformed host header
     }
   }
 
@@ -232,7 +285,7 @@ export async function requireAdmin(req: Request): Promise<AuthContext> {
 }
 
 /**
- * 供动态 SSR 页面（如 /workspace）在服务端读取当前登录用户，静默忽略过期 Cookie。
+ * 供动态 SSR 页面（如 /workspace、/docs）在服务端读取当前登录用户，静默忽略过期 Cookie。
  */
 export async function getServerCookieUser(): Promise<SafeUserDTO | null> {
   const cookieStore = await cookies();

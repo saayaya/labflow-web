@@ -1,6 +1,29 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 
 export const RESERVED_SLUGS = new Set(["new", "edit"]);
+
+/**
+ * 严格正整数校验器：
+ * 允许合法安全正整数或纯数字字符串，彻底拒绝 boolean（规避 z.coerce.number() 将 true 转为 1 的漏洞）、
+ * 空字符串、NaN、浮点数与负数。
+ */
+export function strictPositiveIntSchema(message = "参数必须为正整数") {
+  return z.preprocess(
+    (val) => {
+      if (typeof val === "number") return val;
+      if (typeof val === "string" && /^\d+$/.test(val.trim())) {
+        return Number(val.trim());
+      }
+      return val;
+    },
+    z
+      .number({ invalid_type_error: message, required_error: message })
+      .int(message)
+      .positive(message)
+      .refine((n) => Number.isSafeInteger(n), message)
+  );
+}
 
 export const slugSchema = z
   .string()
@@ -21,7 +44,7 @@ export const registerSchema = z.object({
   email: emailSchema,
   name: z.string().trim().min(2, "姓名至少 2 个字符").max(40, "姓名最多 40 个字符"),
   password: z.string().min(8, "密码至少 8 位").max(72, "密码最多 72 位"),
-  teamId: z.coerce.number().int().positive("请选择所属课题组"),
+  teamId: strictPositiveIntSchema("请选择有效的所属课题组"),
 });
 
 export const loginSchema = z.object({
@@ -58,8 +81,8 @@ export const taskCreateSchema = z.object({
     .datetime({ offset: true, message: "截止日期必须为合法的 ISO-8601 时间字符串" })
     .nullable()
     .optional(),
-  teamId: z.coerce.number().int().positive().optional(),
-  assigneeId: z.coerce.number().int().positive().nullable().optional(),
+  teamId: strictPositiveIntSchema("teamId 必须为正整数").optional(),
+  assigneeId: strictPositiveIntSchema("assigneeId 必须为正整数").nullable().optional(),
 });
 
 export const taskUpdateSchema = z
@@ -73,7 +96,7 @@ export const taskUpdateSchema = z
       .datetime({ offset: true, message: "截止日期必须为合法的 ISO-8601 时间字符串" })
       .nullable()
       .optional(),
-    assigneeId: z.coerce.number().int().positive().nullable().optional(),
+    assigneeId: strictPositiveIntSchema("assigneeId 必须为正整数").nullable().optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, "至少提供一个需要更新的字段");
 
@@ -84,12 +107,9 @@ export const docCreateSchema = z.object({
     .string()
     .min(1, "文档正文不能为空")
     .max(50_000, "单篇文档正文上限为 50,000 字符"),
-  tags: z
-    .union([z.array(z.string()), z.string()])
-    .optional()
-    .default([]),
+  tags: z.union([z.array(z.string()), z.string()]).optional().default([]),
   isPublic: z.boolean().optional().default(true),
-  teamId: z.coerce.number().int().positive().optional(),
+  teamId: strictPositiveIntSchema("teamId 必须为正整数").optional(),
 });
 
 export const docUpdateSchema = z
@@ -129,7 +149,8 @@ export function unwrapTags(wrapped: string): string[] {
 }
 
 /**
- * 生成纯 ASCII 安全不可变 slug，兼容纯中文标题，彻底规避 URL 编码 404 与唯一冲突。
+ * 使用加密安全随机字节生成恒定 6 位十六进制后缀的纯 ASCII slug，
+ * 永远满足 slugSchema 且兼容纯中文标题。
  */
 export function generateSafeAsciiSlug(title: string): string {
   const base = title
@@ -137,7 +158,7 @@ export function generateSafeAsciiSlug(title: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
-  const suffix = Math.random().toString(36).slice(2, 6);
+  const suffix = randomBytes(3).toString("hex");
   const prefix = base.length >= 2 && !RESERVED_SLUGS.has(base) ? base : "doc";
   return `${prefix}-${suffix}`;
 }

@@ -102,14 +102,30 @@ export async function listTasks(
     });
   }
 
-  const rows = await prisma.task.findMany({
-    where: andConditions.length > 0 ? { AND: andConditions } : undefined,
+  // 修复 SQLite ORDER BY dueDate ASC 默认 NULLS FIRST 缺陷：
+  // 先查有截止时间的任务（按到期升序优先展示逾期与临期任务），若数量不足 limit 再补齐无截止时间任务（按更新时间倒序）。
+  const baseWhere: Prisma.TaskWhereInput | undefined =
+    andConditions.length > 0 ? { AND: andConditions } : undefined;
+
+  const datedRows = await prisma.task.findMany({
+    where: baseWhere ? { AND: [baseWhere, { dueDate: { not: null } }] } : { dueDate: { not: null } },
     include: taskInclude,
     orderBy: [{ dueDate: "asc" }, { updatedAt: "desc" }],
     take: limit,
   });
 
-  return { tasks: rows.map(serializeTask), limit };
+  const remaining = limit - datedRows.length;
+  const undatedRows =
+    remaining > 0 && !filter.overdue && !filter.dueBefore
+      ? await prisma.task.findMany({
+          where: baseWhere ? { AND: [baseWhere, { dueDate: null }] } : { dueDate: null },
+          include: taskInclude,
+          orderBy: { updatedAt: "desc" },
+          take: remaining,
+        })
+      : [];
+
+  return { tasks: [...datedRows, ...undatedRows].map(serializeTask), limit };
 }
 
 async function assertValidAssigneeInTeam(assigneeId: number, teamId: number): Promise<void> {
