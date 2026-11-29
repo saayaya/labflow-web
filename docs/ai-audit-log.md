@@ -29,3 +29,17 @@
   - **修复**：改为 `shouldUseSecureCookie(req)`，依据实际 HTTPS 协议（`APP_ORIGIN` / `x-forwarded-proto` / `req.url`）动态启用 `Secure`。
 - **缺陷 B（CSRF 校验漏掉真实 `Host` 头导致 `127.0.0.1` 同源误拦）**：Next.js 生产模式内部 `req.url` 与实际监听地址 `127.0.0.1` 存在主机名差异，导致同源 Cookie 写操作被误判 403。
   - **修复**：按 OWASP 标准将 `${proto}://${x-forwarded-host || host}` 精确 Origin 纳入白名单，保留对缺失 `Origin` 与伪造前缀域名的严格 `403` 拦截，15 项实机回归测试全绿通过。
+
+---
+
+## 审查记录 #3：Round 1 全库严苛对抗代码审计与加固闭环（2026-11-29）
+
+- **审查者**：独立只读评分评审子代理 `adversarial_course_grader`（按课程百分制严格盲审全库代码、实机截图、文档与 Git 历史）
+- **Round 1 得分**：**83 / 100（未达 ≥ 90 且 0 P0 过关线）**，共检出 **1 项 P0 + 7 项 P1 + 3 组 P2**。
+- **逐条修复落地**：
+  1. **[P0-1 安全加固]** `src/lib/auth.ts` 与 `src/app/api/v1/auth/logout/route.ts`：默认直连模式禁止信任客户端伪造的 `X-Forwarded-Host`/`X-Forwarded-Proto`（仅 `TRUST_PROXY=true` 时启用）；请求协议与 `APP_ORIGIN` 解耦；`/api/v1/auth/logout` 改为无条件执行同源 CSRF 校验，堵死伪造 `Authorization` 绕过口。
+  2. **[P1-1~3 交互闭环与健壮性]** `TaskBoard.tsx` 补齐任务编辑弹窗、管理员分组/优先级筛选、300ms 防抖搜索 + `AbortController`、单卡防连点锁与 `try/catch`；`DocEditor.tsx` 补齐非作者只读模式与竞态保护；`AuthNavStatus.tsx` 修复失败假登出；`TeamManager.tsx` / `WorkspaceClient.tsx` 补齐 `try/catch` 与横向滚动包装。
+  3. **[P1-4 安全与语义]** 抽出 `src/lib/markdown-url.ts` 拦截 `//evil.com` 协议相对外链；`MarkdownView.tsx` 将文内标题降一级，保障详情页全页唯一 `<h1>`。
+  4. **[P1-5 后端边界 Bug]** `validators.ts` 改用 `strictPositiveIntSchema` 拒绝布尔强转、`crypto.randomBytes` 生成恒定 6 位安全 slug；`doc.service.ts` 补齐 `P2002` 重试；`task.service.ts` 修复 SQLite `dueDate NULLS LAST` 排序；`users/route.ts` 统一跨组 `403`；`prisma.ts` 加单飞 WAL 锁。
+  5. **[P1-6~7 测试入仓与文档诚实度]** 新增 `scripts/unit.test.ts`（`npm test`）与 `scripts/verify-e2e.mjs`（20 项实机回归 `npm run test:e2e`）；补齐 `docs/api.http` 缺失用例；修正 `README.md` 虚标“拖拽”并补充目录树与 Windows 复现指引；在 `AI_USAGE.md` 如实注明 AI 生成初稿与多轮审计细节。
+  6. **[P2 体验打磨]** 新增 `NavLinks.tsx` 导航激活态（保卫 `/` 纯 SSG）、中文 `not-found.tsx`、`/docs` 组合筛选与全量标签栏、简化演示用户名与中文看板流转按钮。
