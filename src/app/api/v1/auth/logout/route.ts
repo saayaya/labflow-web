@@ -10,7 +10,7 @@ export async function POST(req: Request) {
       assertSameOriginForCookieMutation(req);
     }
     const res = okResponse({ loggedOut: true });
-    clearAuthCookie(res);
+    clearAuthCookie(res, req);
     return res;
   } catch (err) {
     return handleApiError(err);

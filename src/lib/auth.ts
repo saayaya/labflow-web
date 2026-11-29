@@ -65,21 +65,33 @@ export async function verifyAuthToken(token: string): Promise<number> {
   }
 }
 
-export function attachAuthCookie(res: NextResponse, token: string): void {
+function shouldUseSecureCookie(req?: Request): boolean {
+  if (process.env.APP_ORIGIN?.toLowerCase().startsWith("https://")) {
+    return true;
+  }
+  if (req) {
+    const forwardedProto = req.headers.get("x-forwarded-proto")?.toLowerCase();
+    if (forwardedProto === "https") return true;
+    if (req.url.toLowerCase().startsWith("https://")) return true;
+  }
+  return false;
+}
+
+export function attachAuthCookie(res: NextResponse, token: string, req?: Request): void {
   res.cookies.set(AUTH_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookie(req),
     path: "/",
     maxAge: TOKEN_TTL_SECONDS,
   });
 }
 
-export function clearAuthCookie(res: NextResponse): void {
+export function clearAuthCookie(res: NextResponse, req?: Request): void {
   res.cookies.set(AUTH_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: shouldUseSecureCookie(req),
     path: "/",
     maxAge: 0,
   });
@@ -96,6 +108,15 @@ export function assertSameOriginForCookieMutation(req: Request): void {
     allowedOrigins.add(new URL(req.url).origin);
   } catch {
     // ignore malformed req.url
+  }
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  if (host) {
+    const proto = shouldUseSecureCookie(req) ? "https" : "http";
+    try {
+      allowedOrigins.add(new URL(`${proto}://${host}`).origin);
+    } catch {
+      // ignore invalid host header
+    }
   }
   if (process.env.APP_ORIGIN) {
     try {
