@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BookOpen, FolderKanban, Users } from "lucide-react";
+import { DocEditor } from "@/components/DocEditor";
 import { TaskBoard } from "@/components/TaskBoard";
 import { TeamManager } from "@/components/TeamManager";
 import type { ApiResponse, SafeUserDTO, TeamDTO } from "@/types/api";
@@ -98,11 +99,7 @@ export function WorkspaceClient({ currentUser }: WorkspaceClientProps) {
       {activeTab === "teams" && (
         <TeamManager currentUser={currentUser} teams={teams} onTeamsChange={loadTeams} />
       )}
-      {activeTab === "docs" && (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-          Markdown 知识文档编辑器将于 Stage 4（feature/docs-polish）接入。
-        </div>
-      )}
+      {activeTab === "docs" && <DocEditor currentUser={currentUser} teams={teams} />}
     </div>
   );
 }
