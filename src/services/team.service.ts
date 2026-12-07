@@ -17,6 +17,7 @@ export async function listTeams(q?: string): Promise<TeamDTO[]> {
         }
       : undefined,
     orderBy: { id: "asc" },
+    take: 200,
     include: {
       _count: {
         select: {

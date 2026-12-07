@@ -2,7 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BookOpen, Lock, Search, Tag } from "lucide-react";
 import { getServerCookieUser } from "@/lib/auth";
-import { parseOptionalSafeInt32 } from "@/lib/validators";
+import {
+  MAX_SEARCH_QUERY_LENGTH,
+  MAX_TAG_LENGTH,
+  parseOptionalSafeInt32,
+} from "@/lib/validators";
 import { listDocs, listVisibleTags } from "@/services/doc.service";
 import { listTeams } from "@/services/team.service";
 
@@ -28,8 +32,8 @@ function buildDocsHref(params: { q?: string; tag?: string; teamId?: number }): s
 
 export default async function DocsPage({ searchParams }: DocsPageProps) {
   const sp = await searchParams;
-  const q = typeof sp.q === "string" ? sp.q.trim() : "";
-  const tag = typeof sp.tag === "string" ? sp.tag.trim() : "";
+  const q = typeof sp.q === "string" ? sp.q.trim().slice(0, MAX_SEARCH_QUERY_LENGTH) : "";
+  const tag = typeof sp.tag === "string" ? sp.tag.trim().slice(0, MAX_TAG_LENGTH) : "";
   const teamId = parseOptionalSafeInt32(sp.teamId);
 
   const [user, teams] = await Promise.all([getServerCookieUser(), listTeams()]);
@@ -71,7 +75,7 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
             name="teamId"
             aria-label="按课题组筛选文档"
             defaultValue={teamId ? String(teamId) : ""}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"
+            className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 sm:w-auto"
           >
             <option value="">全部课题组</option>
             {teams.map((t) => (
@@ -123,6 +127,7 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
             return (
               <Link
                 key={t}
+                aria-current={active ? "true" : undefined}
                 href={buildDocsHref({
                   teamId,
                   q: q || undefined,

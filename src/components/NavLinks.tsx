@@ -26,7 +26,7 @@ export function NavLinks({ variant }: { variant: "desktop" | "mobile" }) {
               key={href}
               href={href}
               aria-current={active ? "page" : undefined}
-              className={`rounded px-2.5 py-1 transition ${
+              className={`rounded px-3 py-2 transition ${
                 active
                   ? "bg-indigo-50 font-semibold text-indigo-700"
                   : "hover:bg-white hover:text-indigo-700"

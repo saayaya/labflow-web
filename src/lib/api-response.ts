@@ -3,6 +3,11 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import {
+  InvalidUtf8BodyError,
+  PayloadTooLargeError,
+  readBoundedUtf8Body,
+} from "@/lib/security-core";
+import {
   isoDatetimeSchema,
   MAX_PRISMA_INT32,
   MAX_SEARCH_QUERY_LENGTH,
@@ -10,7 +15,7 @@ import {
 } from "@/lib/validators";
 import type { ApiErrorCode } from "@/types/api";
 
-const MAX_JSON_BODY_BYTES = 256 * 1024; // 256KB 请求体上限，防御大载荷 OOM
+const MAX_JSON_BODY_BYTES = 256 * 1024; // 256KB 流式字节上限，防御 chunked 大载荷 OOM
 
 export class AppError extends Error {
   constructor(
@@ -127,17 +132,17 @@ export async function parseJsonBody<T>(req: Request): Promise<T> {
     throw new AppError(400, "VALIDATION_ERROR", "请求头 Content-Type 必须为 application/json");
   }
 
-  const contentLengthHeader = req.headers.get("content-length");
-  if (contentLengthHeader) {
-    const declaredBytes = Number(contentLengthHeader);
-    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_JSON_BODY_BYTES) {
-      throw new AppError(413, "PAYLOAD_TOO_LARGE", "请求体过大，单次提交上限为 256KB");
+  let text: string;
+  try {
+    text = await readBoundedUtf8Body(req, MAX_JSON_BODY_BYTES);
+  } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      throw new AppError(413, "PAYLOAD_TOO_LARGE", err.message);
     }
-  }
-
-  const text = await req.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_JSON_BODY_BYTES) {
-    throw new AppError(413, "PAYLOAD_TOO_LARGE", "请求体过大，单次提交上限为 256KB");
+    if (err instanceof InvalidUtf8BodyError) {
+      throw new AppError(400, "VALIDATION_ERROR", err.message);
+    }
+    throw err;
   }
 
   try {
@@ -181,9 +186,16 @@ export function handleApiError(err: unknown) {
         "存在关联数据约束（外键指向的资源不存在，或该资源下仍有关联任务/文档/成员不可直接删除）"
       );
     }
-    if (err.code === "P2028" || err.code === "P2034") {
+    if (err.code === "P1008" || err.code === "P2028" || err.code === "P2034") {
       return errorResponse(503, "SERVICE_UNAVAILABLE", "数据库繁忙，请稍后重试");
     }
+  }
+
+  if (
+    err instanceof Prisma.PrismaClientUnknownRequestError &&
+    /database is locked|SQLITE_BUSY/i.test(err.message)
+  ) {
+    return errorResponse(503, "SERVICE_UNAVAILABLE", "数据库正忙，请稍后重试");
   }
 
   console.error("[API_ERROR]", err);

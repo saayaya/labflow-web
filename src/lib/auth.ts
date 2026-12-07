@@ -5,6 +5,12 @@ import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/api-response";
+import {
+  computeShouldUseSecureCookie,
+  resolveAllowedCsrfOrigins,
+  validateJwtSecretStrength,
+} from "@/lib/security-core";
+import { MAX_PRISMA_INT32 } from "@/lib/validators";
 import type { SafeUserDTO, UserRole } from "@/types/api";
 
 export const AUTH_COOKIE_NAME = "labflow_token";
@@ -12,8 +18,6 @@ const JWT_ISSUER = "labflow-web";
 const JWT_AUDIENCE = "labflow-api";
 const TOKEN_TTL_SECONDS = 60 * 60 * 24; // 24h
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const WEAK_SECRET_PATTERNS = [/^replace-with-/i, /^changeme/i, /^dev-secret/i, /^secret/i];
 
 /**
  * 合法的 cost=10 bcrypt 占位哈希，用于账号不存在时执行等耗时校验，防御登录耗时侧信道邮箱枚举。
@@ -24,31 +28,14 @@ export const DUMMY_PASSWORD_HASH =
 let warnedPlaceholderSecret = false;
 
 function getJwtSecretBytes(): Uint8Array {
-  const secret = process.env.JWT_SECRET?.trim();
-  if (!secret || secret.length < 32) {
-    throw new Error(
-      "FATAL: 环境变量 JWT_SECRET 缺失或长度小于 32 位，拒绝使用不安全的默认密钥。"
+  const result = validateJwtSecretStrength(process.env.JWT_SECRET, process.env);
+  if (result.warnDevPlaceholder && !warnedPlaceholderSecret) {
+    warnedPlaceholderSecret = true;
+    console.warn(
+      "[auth] WARNING: 开发环境正在使用占位或弱 JWT_SECRET，生产构建前请替换为高熵随机密钥。"
     );
   }
-  const isPlaceholder = WEAK_SECRET_PATTERNS.some((re) => re.test(secret));
-  if (isPlaceholder) {
-    if (process.env.NODE_ENV === "production") {
-      throw new Error(
-        "FATAL: 生产环境严禁使用占位或弱 JWT_SECRET，请使用高熵随机字符串（>=32 位）。"
-      );
-    }
-    if (!warnedPlaceholderSecret) {
-      warnedPlaceholderSecret = true;
-      console.warn(
-        "[auth] WARNING: 开发环境正在使用 .env.example 占位 JWT_SECRET，生产构建前请替换。"
-      );
-    }
-  }
-  return new TextEncoder().encode(secret);
-}
-
-function isTrustProxyEnabled(): boolean {
-  return process.env.TRUST_PROXY === "true";
+  return new TextEncoder().encode(process.env.JWT_SECRET!.trim());
 }
 
 /**
@@ -56,7 +43,7 @@ function isTrustProxyEnabled(): boolean {
  * 仅在 TRUST_PROXY=true 时读取最右端可信反代追加的 x-forwarded-for，避免客户端伪造绕过限流。
  */
 export function getClientIp(req: Request): string {
-  if (isTrustProxyEnabled()) {
+  if (process.env.TRUST_PROXY === "true") {
     const xff = req.headers.get("x-forwarded-for");
     const lastHop = xff?.split(",").at(-1)?.trim();
     if (lastHop) return lastHop;
@@ -66,38 +53,8 @@ export function getClientIp(req: Request): string {
   return "local-client";
 }
 
-/**
- * 推导当前请求的真实传输协议（http / https）：
- * - 仅在 TRUST_PROXY=true 时读取 x-forwarded-proto 最右端可信反代段；
- * - 否则仅依据 req.url 实际协议。
- */
-function getRequestProtocol(req?: Request): "http" | "https" {
-  if (req) {
-    if (isTrustProxyEnabled()) {
-      const forwardedProto = req.headers
-        .get("x-forwarded-proto")
-        ?.split(",")
-        .at(-1)
-        ?.trim()
-        .toLowerCase();
-      if (forwardedProto === "https") return "https";
-      if (forwardedProto === "http") return "http";
-    }
-    try {
-      const urlProto = new URL(req.url).protocol;
-      if (urlProto === "https:") return "https";
-    } catch {
-      // ignore malformed url
-    }
-  }
-  return "http";
-}
-
 function shouldUseSecureCookie(req?: Request): boolean {
-  if (getRequestProtocol(req) === "https") return true;
-  if (process.env.COOKIE_SECURE === "true") return true;
-  if (process.env.APP_ORIGIN?.toLowerCase().startsWith("https://")) return true;
-  return false;
+  return computeShouldUseSecureCookie(req, process.env);
 }
 
 export async function hashPassword(plain: string): Promise<string> {
@@ -123,7 +80,7 @@ export async function signAuthToken(userId: number): Promise<string> {
 }
 
 export async function verifyAuthToken(token: string): Promise<number> {
-  // 将密钥读取移出 try 块：若生产环境配置错误（缺密钥或占位密钥），显式抛 500 告警而非静默伪装成 401
+  // 将密钥读取移出 try 块：若生产环境配置错误（缺密钥或弱密钥），显式抛 500 告警而非静默伪装成 401
   const secretBytes = getJwtSecretBytes();
   try {
     const { payload } = await jwtVerify(token, secretBytes, {
@@ -136,7 +93,7 @@ export async function verifyAuthToken(token: string): Promise<number> {
       throw new AppError(401, "UNAUTHORIZED", "无效的身份令牌载荷");
     }
     const userId = Number(sub);
-    if (!Number.isSafeInteger(userId) || userId <= 0) {
+    if (!Number.isSafeInteger(userId) || userId <= 0 || userId > MAX_PRISMA_INT32) {
       throw new AppError(401, "UNAUTHORIZED", "无效的身份令牌主体");
     }
     return userId;
@@ -171,52 +128,14 @@ export function clearAuthCookie(res: NextResponse, req?: Request): void {
 
 /**
  * 封闭式 CSRF 同源校验：
- * 1. 显式配置的 APP_ORIGIN 始终为权威白名单；若 APP_ORIGIN 为非本机域名，绝不允许通过反代头扩大白名单；
- * 2. 本地验收/开发场景下支持同端口本机 Host（localhost / 127.0.0.1），拒绝跨端口或其他主机；
+ * 1. 非本机 APP_ORIGIN 独占权威白名单，绝不混入 req.url.origin 或 Host；
+ * 2. 本地部署模式仅放行同端口本机回环源；
  * 3. 拒绝缺失 Origin/Referer、拒绝 "null" 源、拒绝非 http/https 协议。
  */
 export function assertSameOriginForCookieMutation(req: Request): void {
   if (!MUTATION_METHODS.has(req.method.toUpperCase())) return;
 
-  const allowedOrigins = new Set<string>();
-  const reqProto = getRequestProtocol(req);
-  let appOriginUrl: URL | null = null;
-
-  if (process.env.APP_ORIGIN) {
-    try {
-      appOriginUrl = new URL(process.env.APP_ORIGIN);
-      allowedOrigins.add(appOriginUrl.origin);
-    } catch {
-      // ignore invalid APP_ORIGIN
-    }
-  }
-
-  let reqUrlObj: URL | null = null;
-  try {
-    reqUrlObj = new URL(req.url);
-    allowedOrigins.add(reqUrlObj.origin);
-  } catch {
-    // ignore malformed req.url
-  }
-
-  // 仅当未配置非本机 APP_ORIGIN 时，允许匹配当前服务监听的本机 Host（兼顾 localhost 与 127.0.0.1 同端口互访）
-  const isLocalDeployment =
-    appOriginUrl === null || LOCAL_HOSTNAMES.has(appOriginUrl.hostname.toLowerCase());
-  const rawHost = req.headers.get("host")?.trim();
-
-  if (isLocalDeployment && rawHost) {
-    try {
-      const candidate = new URL(`${reqProto}://${rawHost}`);
-      const candidateIsLocal = LOCAL_HOSTNAMES.has(candidate.hostname.toLowerCase());
-      const expectedPort = reqUrlObj?.port ?? appOriginUrl?.port ?? "";
-      const portMatches = !expectedPort || candidate.port === expectedPort;
-      if (candidateIsLocal && portMatches) {
-        allowedOrigins.add(candidate.origin);
-      }
-    } catch {
-      // ignore malformed host header
-    }
-  }
+  const allowedOrigins = resolveAllowedCsrfOrigins(req, process.env);
 
   const rawHeader = req.headers.get("origin") ?? req.headers.get("referer");
   if (!rawHeader || rawHeader.trim().toLowerCase() === "null") {

@@ -1,7 +1,7 @@
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError, handleApiError, okResponse, parseJsonBody } from "@/lib/api-response";
 import { attachAuthCookie, getClientIp, hashPassword, signAuthToken } from "@/lib/auth";
-import { authRateLimiter } from "@/lib/rate-limit";
+import { registerAccountRateLimiter, registerIpRateLimiter } from "@/lib/rate-limit";
 import { registerSchema } from "@/lib/validators";
 import type { SafeUserDTO, UserRole } from "@/types/api";
 
@@ -9,21 +9,35 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   try {
-    await ensureSqlitePragmas();
-    const raw = await parseJsonBody<unknown>(req);
-    const input = registerSchema.parse(raw);
-
-    const rateKey = `register:${getClientIp(req)}:${input.email}`;
-    const limitCheck = authRateLimiter.check(rateKey);
-    if (!limitCheck.allowed) {
+    const clientIp = getClientIp(req);
+    const ipLimit = registerIpRateLimiter.check(`register-ip:${clientIp}`);
+    if (!ipLimit.allowed) {
       throw new AppError(
         429,
         "TOO_MANY_REQUESTS",
-        `注册请求过于频繁，请 ${limitCheck.retryAfterSeconds} 秒后再试`,
+        `当前来源注册请求过于频繁，请 ${ipLimit.retryAfterSeconds} 秒后再试`,
         undefined,
-        { "Retry-After": String(limitCheck.retryAfterSeconds) }
+        { "Retry-After": String(ipLimit.retryAfterSeconds) }
       );
     }
+
+    const raw = await parseJsonBody<unknown>(req);
+    const input = registerSchema.parse(raw);
+
+    const accountLimit = registerAccountRateLimiter.check(
+      `register-acct:${clientIp}:${input.email}`
+    );
+    if (!accountLimit.allowed) {
+      throw new AppError(
+        429,
+        "TOO_MANY_REQUESTS",
+        `该邮箱注册请求过于频繁，请 ${accountLimit.retryAfterSeconds} 秒后再试`,
+        undefined,
+        { "Retry-After": String(accountLimit.retryAfterSeconds) }
+      );
+    }
+
+    await ensureSqlitePragmas();
 
     // 先校验课题组与邮箱唯一性，再执行高开销 bcrypt.hash，防御重复注册 CPU 饥饿 DoS
     const [team, existingUser] = await Promise.all([

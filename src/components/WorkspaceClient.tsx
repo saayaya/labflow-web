@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { BookOpen, FolderKanban, Users } from "lucide-react";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DocEditor } from "@/components/DocEditor";
 import { TaskBoard } from "@/components/TaskBoard";
 import { TeamManager } from "@/components/TeamManager";
@@ -30,6 +31,8 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
   const [teams, setTeams] = useState<TeamDTO[]>([]);
   const [loadingTeams, setLoadingTeams] = useState(true);
   const [teamsError, setTeamsError] = useState<string | null>(null);
+  const [docDirty, setDocDirty] = useState(false);
+  const [pendingTab, setPendingTab] = useState<WorkspaceTab | null>(null);
 
   const loadTeams = useCallback(async () => {
     setLoadingTeams(true);
@@ -75,8 +78,7 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
     };
   }, []);
 
-  function handleSelectTab(nextTab: WorkspaceTab) {
-    if (nextTab === activeTab) return;
+  function navigateTab(nextTab: WorkspaceTab) {
     const sp = new URLSearchParams(searchParams.toString());
     if (nextTab === "tasks") {
       sp.delete("tab");
@@ -85,6 +87,24 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
     }
     const qs = sp.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
+
+  function handleSelectTab(nextTab: WorkspaceTab) {
+    if (nextTab === activeTab) return;
+    if (activeTab === "docs" && docDirty) {
+      setPendingTab(nextTab);
+      return;
+    }
+    navigateTab(nextTab);
+  }
+
+  function confirmLeaveDirtyDocs() {
+    const target = pendingTab;
+    setPendingTab(null);
+    setDocDirty(false);
+    if (target) {
+      navigateTab(target);
+    }
   }
 
   return (
@@ -112,52 +132,58 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
           </p>
         </div>
 
-        {/* 切换标签（与 URL ?tab= 同步，刷新后可保留位置） */}
+        {/* 切换标签（与 URL ?tab= 同步，刷新后可保留位置，窄屏不折行） */}
         <div
           role="tablist"
           aria-label="工作台功能切换"
-          className="grid w-full grid-cols-3 rounded-lg bg-slate-100 p-1 text-sm font-medium sm:inline-flex sm:w-auto"
+          className="grid w-full grid-cols-3 rounded-lg bg-slate-100 p-1 text-xs font-medium sm:inline-flex sm:w-auto sm:text-sm"
         >
           <button
+            id="ws-tab-tasks"
             type="button"
             role="tab"
             aria-selected={activeTab === "tasks"}
+            aria-controls="ws-panel-tasks"
             onClick={() => handleSelectTab("tasks")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 whitespace-nowrap transition sm:gap-1.5 sm:px-3 ${
               activeTab === "tasks"
                 ? "bg-white text-indigo-700 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <FolderKanban className="h-4 w-4 shrink-0" />
+            <FolderKanban className="hidden h-4 w-4 shrink-0 sm:inline" />
             <span>任务看板</span>
           </button>
           <button
+            id="ws-tab-teams"
             type="button"
             role="tab"
             aria-selected={activeTab === "teams"}
+            aria-controls="ws-panel-teams"
             onClick={() => handleSelectTab("teams")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 whitespace-nowrap transition sm:gap-1.5 sm:px-3 ${
               activeTab === "teams"
                 ? "bg-white text-indigo-700 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <Users className="h-4 w-4 shrink-0" />
+            <Users className="hidden h-4 w-4 shrink-0 sm:inline" />
             <span>课题组管理</span>
           </button>
           <button
+            id="ws-tab-docs"
             type="button"
             role="tab"
             aria-selected={activeTab === "docs"}
+            aria-controls="ws-panel-docs"
             onClick={() => handleSelectTab("docs")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-md px-1.5 py-1.5 whitespace-nowrap transition sm:gap-1.5 sm:px-3 ${
               activeTab === "docs"
                 ? "bg-white text-indigo-700 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <BookOpen className="h-4 w-4 shrink-0" />
+            <BookOpen className="hidden h-4 w-4 shrink-0 sm:inline" />
             <span>知识文档</span>
           </button>
         </div>
@@ -181,16 +207,37 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
         </div>
       )}
 
-      {activeTab === "tasks" && <TaskBoard currentUser={currentUser} teams={teams} />}
-      {activeTab === "teams" && (
-        <TeamManager
-          currentUser={currentUser}
-          teams={teams}
-          loadingTeams={loadingTeams}
-          onTeamsChange={loadTeams}
-        />
+      {activeTab === "tasks" && (
+        <div id="ws-panel-tasks" role="tabpanel" aria-labelledby="ws-tab-tasks">
+          <TaskBoard currentUser={currentUser} teams={teams} />
+        </div>
       )}
-      {activeTab === "docs" && <DocEditor currentUser={currentUser} teams={teams} />}
+      {activeTab === "teams" && (
+        <div id="ws-panel-teams" role="tabpanel" aria-labelledby="ws-tab-teams">
+          <TeamManager
+            currentUser={currentUser}
+            teams={teams}
+            loadingTeams={loadingTeams}
+            onTeamsChange={loadTeams}
+          />
+        </div>
+      )}
+      {activeTab === "docs" && (
+        <div id="ws-panel-docs" role="tabpanel" aria-labelledby="ws-tab-docs">
+          <DocEditor currentUser={currentUser} teams={teams} onDirtyChange={setDocDirty} />
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={pendingTab !== null}
+        title="放弃当前未保存文档草稿？"
+        description="知识文档编辑器中仍有未保存的修改，切换工作台标签后这些改动将丢失。"
+        confirmLabel="放弃并切换"
+        cancelLabel="留在此页"
+        tone="warning"
+        onConfirm={confirmLeaveDirtyDocs}
+        onCancel={() => setPendingTab(null)}
+      />
     </div>
   );
 }

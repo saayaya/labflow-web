@@ -7,7 +7,7 @@ import {
   signAuthToken,
   verifyPassword,
 } from "@/lib/auth";
-import { authRateLimiter } from "@/lib/rate-limit";
+import { loginAccountRateLimiter, loginIpRateLimiter } from "@/lib/rate-limit";
 import { loginSchema } from "@/lib/validators";
 import type { SafeUserDTO, UserRole } from "@/types/api";
 
@@ -15,21 +15,33 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   try {
-    await ensureSqlitePragmas();
-    const raw = await parseJsonBody<unknown>(req);
-    const input = loginSchema.parse(raw);
-
-    const rateKey = `login:${getClientIp(req)}:${input.email}`;
-    const limitCheck = authRateLimiter.check(rateKey);
-    if (!limitCheck.allowed) {
+    const clientIp = getClientIp(req);
+    const ipLimit = loginIpRateLimiter.check(`login-ip:${clientIp}`);
+    if (!ipLimit.allowed) {
       throw new AppError(
         429,
         "TOO_MANY_REQUESTS",
-        `登录尝试过于频繁，请 ${limitCheck.retryAfterSeconds} 秒后再试`,
+        `当前来源登录尝试过于频繁，请 ${ipLimit.retryAfterSeconds} 秒后再试`,
         undefined,
-        { "Retry-After": String(limitCheck.retryAfterSeconds) }
+        { "Retry-After": String(ipLimit.retryAfterSeconds) }
       );
     }
+
+    const raw = await parseJsonBody<unknown>(req);
+    const input = loginSchema.parse(raw);
+
+    const accountLimit = loginAccountRateLimiter.check(`login-acct:${clientIp}:${input.email}`);
+    if (!accountLimit.allowed) {
+      throw new AppError(
+        429,
+        "TOO_MANY_REQUESTS",
+        `该账号登录尝试过于频繁，请 ${accountLimit.retryAfterSeconds} 秒后再试`,
+        undefined,
+        { "Retry-After": String(accountLimit.retryAfterSeconds) }
+      );
+    }
+
+    await ensureSqlitePragmas();
 
     const user = await prisma.user.findUnique({
       where: { email: input.email },

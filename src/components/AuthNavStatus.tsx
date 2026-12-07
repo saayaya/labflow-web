@@ -2,16 +2,19 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { LogIn, LogOut, User as UserIcon } from "lucide-react";
 import type { ApiResponse, SafeUserDTO } from "@/types/api";
 
 export function AuthNavStatus() {
   const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = useState<SafeUserDTO | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+
+  const authCheckTrigger = pathname === "/login" ? "login" : "app";
 
   useEffect(() => {
     let active = true;
@@ -34,7 +37,7 @@ export function AuthNavStatus() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authCheckTrigger]);
 
   async function handleLogout() {
     setLoggingOut(true);
