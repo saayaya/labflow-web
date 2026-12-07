@@ -1,9 +1,11 @@
 import {
-  AppError,
   handleApiError,
   okResponse,
+  parseBoundedTextParam,
   parseJsonBody,
   parsePositiveIntId,
+  parseStrictIsoDateParam,
+  parseTagParam,
 } from "@/lib/api-response";
 import { getOptionalAuth, requireAuth } from "@/lib/auth";
 import { docCreateSchema } from "@/lib/validators";
@@ -13,31 +15,25 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const authCtx = await getOptionalAuth(req, { enforceCsrf: false });
+    // 公开文档列表允许浏览器过期 Cookie 降级为访客视角（Authorization: Bearer 仍严格 401 绝不回退）
+    const authCtx = await getOptionalAuth(req, {
+      enforceCsrf: false,
+      ignoreInvalidCookie: true,
+    });
     const sp = new URL(req.url).searchParams;
 
     const rawTeamId = sp.get("teamId");
     const rawLimit = sp.get("limit");
-    const rawUpdatedAfter = sp.get("updatedAfter");
 
-    let updatedAfter: Date | undefined;
-    if (rawUpdatedAfter) {
-      const parsed = new Date(rawUpdatedAfter);
-      if (Number.isNaN(parsed.getTime())) {
-        throw new AppError(400, "VALIDATION_ERROR", "updatedAfter 不是合法的 ISO-8601 时间");
-      }
-      updatedAfter = parsed;
-    }
-
-    const { docs, limit } = await listDocs(authCtx?.user ?? null, {
-      q: sp.get("q") ?? undefined,
-      tag: sp.get("tag") ?? undefined,
+    const { docs, total, limit, hasMore } = await listDocs(authCtx?.user ?? null, {
+      q: parseBoundedTextParam(sp.get("q"), "q"),
+      tag: parseTagParam(sp.get("tag")),
       teamId: rawTeamId ? parsePositiveIntId(rawTeamId, "teamId") : undefined,
-      updatedAfter,
+      updatedAfter: parseStrictIsoDateParam(sp.get("updatedAfter"), "updatedAfter"),
       limit: rawLimit ? parsePositiveIntId(rawLimit, "limit") : undefined,
     });
 
-    return okResponse(docs, { meta: { total: docs.length, limit } });
+    return okResponse(docs, { meta: { total, limit, hasMore } });
   } catch (err) {
     return handleApiError(err);
   }

@@ -1,5 +1,5 @@
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
-import { handleApiError, okResponse } from "@/lib/api-response";
+import { errorResponse, okResponse } from "@/lib/api-response";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +24,7 @@ export async function GET() {
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
-    return handleApiError(err);
+    console.error("[HEALTH_CHECK_FAILED]", err);
+    return errorResponse(503, "SERVICE_UNAVAILABLE", "数据库连接不可用");
   }
 }
