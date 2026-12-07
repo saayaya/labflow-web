@@ -2,9 +2,12 @@ name: CI Verification
 
 on:
   push:
-    branches: ["main", "feature/**"]
+    branches: ["main", "feature/**", "fix/**"]
   pull_request:
     branches: ["main"]
+
+permissions:
+  contents: read
 
 jobs:
   verify:
@@ -15,7 +18,6 @@ jobs:
       APP_ORIGIN: "http://127.0.0.1:3000"
       COOKIE_SECURE: "false"
       NEXT_PUBLIC_DEMO_MODE: "false"
-      ALLOW_PROD_SEED: "true"
 
     steps:
       - name: Checkout repository
@@ -43,6 +45,8 @@ jobs:
         run: npm test
 
       - name: Apply migrations and seed SQLite
+        env:
+          ALLOW_PROD_SEED: "true"
         run: |
           npx prisma migrate deploy
           npx prisma db seed
@@ -55,10 +59,22 @@ jobs:
           npx next start -H 127.0.0.1 -p 3000 > /tmp/next-start.log 2>&1 &
           SERVER_PID=$!
           trap "kill $SERVER_PID || true" EXIT
+          READY=0
           for i in $(seq 1 30); do
+            if ! kill -0 $SERVER_PID 2>/dev/null; then
+              echo "Next.js server exited prematurely:"
+              cat /tmp/next-start.log
+              exit 1
+            fi
             if curl -sf http://127.0.0.1:3000/api/v1/health > /dev/null; then
+              READY=1
               break
             fi
             sleep 1
           done
+          if [ "$READY" -ne 1 ]; then
+            echo "Next.js server failed to become ready within 30s:"
+            cat /tmp/next-start.log
+            exit 1
+          fi
           npm run test:e2e

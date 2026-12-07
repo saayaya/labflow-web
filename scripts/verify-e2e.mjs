@@ -158,12 +158,18 @@ async function run() {
       headers: { "X-Forwarded-Host": "evil.com", Origin: "http://evil.com" },
     });
     assert.equal(r.status, 403, "X-Forwarded-Host spoof must be blocked in direct mode");
+    r = await api("POST", "/api/v1/tasks", {
+      body: { title: "CSRF X-Forwarded-Proto spoof" },
+      cookie: studentCookie,
+      headers: { "X-Forwarded-Proto": "https", Origin: "https://127.0.0.1:3000" },
+    });
+    assert.equal(r.status, 403, "X-Forwarded-Proto spoof must not widen CSRF origins when TRUST_PROXY=false");
     r = await api("POST", "/api/v1/auth/logout", {
       cookie: studentCookie,
       headers: { Authorization: "x" },
     });
     assert.equal(r.status, 403, "Logout with fake Authorization and no Origin must be blocked");
-    console.log("[PASS 08] Hardened CSRF blocks missing/null/prefix Origin, X-Forwarded-Host spoof & logout bypass");
+    console.log("[PASS 08] Hardened CSRF blocks missing/null/prefix Origin, X-Forwarded-Host/Proto spoof & logout bypass");
 
     // 09. Explicit includeToken=true Bearer logins (dynamically extract IDs & teamIds)
     const loginSession = async (email, password) => {
@@ -366,14 +372,26 @@ async function run() {
     assert.equal(r.status, 403);
     console.log("[PASS 17] Private doc accessible to same-team member (200) and blocked for other team (403)");
 
-    // 18. Doc ASCII slug + immutable PATCH + non-author 403 + XSS & /\evil.com defense + single <h1> + DELETE
+    // 18. Doc ASCII slug + reserved/cross-team block + non-author 403 + XSS/backslash/dot-segment defense + WCAG heading order
+    r = await api("POST", "/api/v1/docs", {
+      body: { title: "保留词测试", slug: "new", contentMd: "内容" },
+      headers: { Authorization: `Bearer ${student.token}` },
+    });
+    assert.equal(r.status, 400, "Reserved slug 'new' must be rejected with 400");
+
+    r = await api("POST", "/api/v1/docs", {
+      body: { title: "跨组发文档测试", teamId: agent.user.teamId, contentMd: "内容" },
+      headers: { Authorization: `Bearer ${student.token}` },
+    });
+    assert.equal(r.status, 403, "MEMBER posting doc to another team must be blocked with 403");
+
     r = await api("POST", "/api/v1/docs", {
       body: {
         title: "中文安全测试笔记",
         tags: ["安全", "AI"],
         isPublic: true,
         contentMd:
-          "# 文内一级标题\n\n<script>alert('xss')</script>\n\n[坏协议](javascript:alert(1))\n\n[协议相对外链](//evil.com/phish)\n\n[反斜杠绕过](/\\evil.com/backslash)\n\n[合法外链](https://nextjs.org)",
+          "# 文内一级标题\n\n<script>alert('xss')</script>\n\n[坏协议](javascript:alert(1))\n\n[协议相对外链](//evil.com/phish)\n\n[反斜杠绕过](/\\evil.com/backslash)\n\n[点段归一化绕过](/.//evil.com/dotseg)\n\n[合法外链](https://nextjs.org)",
       },
       headers: { Authorization: `Bearer ${student.token}` },
     });
@@ -406,9 +424,16 @@ async function run() {
     assert.ok(!r.text.includes("javascript:alert"), "javascript: protocol must be stripped");
     assert.ok(!r.text.includes("//evil.com/phish"), "Protocol-relative //evil.com must be stripped");
     assert.ok(!r.text.includes("evil.com/backslash"), "Backslash open-redirect /\\evil.com must be stripped");
+    assert.ok(!r.text.includes("evil.com/dotseg"), "Dot-segment open-redirect /.//evil.com must be stripped");
+    assert.ok(!r.text.includes('node="[object Object]"'), "HAST node prop must not leak into DOM");
     assert.ok(r.text.includes("https://nextjs.org"), "Valid https link must be preserved");
     const h1Matches = r.text.match(/<h1[\s>]/g) || [];
     assert.equal(h1Matches.length, 1, `Expected single <h1> on doc detail page, got ${h1Matches.length}`);
+
+    // 验证以 ## 起步的种子文档不会跳级到 h3（必须包含 h2 且单页唯一 h1）
+    const seededDocPage = await api("GET", "/docs/nextjs-rendering-strategies");
+    assert.equal(seededDocPage.status, 200);
+    assert.ok(/<h2[\s>]/.test(seededDocPage.text), "Seeded ## doc must render <h2> with zero h1->h3 jump");
 
     r = await api("DELETE", `/api/v1/docs/${tempSlug}`, {
       headers: { Authorization: `Bearer ${student.token}` },
@@ -416,7 +441,7 @@ async function run() {
     assert.equal(r.status, 200);
     assert.equal(r.json.data.deleted, true);
     console.log(
-      `[PASS 18] Doc ASCII slug (${tempSlug}), non-author 403, XSS/backslash defense & single <h1> verified`
+      `[PASS 18] Doc ASCII slug (${tempSlug}), reserved/cross-team/non-author blocks, XSS/dot-seg defense & WCAG heading order verified`
     );
 
     // 19. Same-origin Cookie CRUD + Logout session clear
@@ -451,7 +476,43 @@ async function run() {
     assert.ok(r.text.includes("未找到请求的页面或文档"));
     console.log("[PASS 20] True HTTP 307 on /workspace guest redirect & HTTP 404 Chinese page verified");
 
-    console.log("\nALL 20 E2E SECURITY & FUNCTIONAL CHECKS PASSED!");
+    // 21. 256KB payload cap (413) & strict Content-Type enforcement (400)
+    const oversizedRes = await fetch(`${BASE}/api/v1/tasks`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${student.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ title: "大载荷测试", description: "x".repeat(270 * 1024) }),
+    });
+    assert.equal(oversizedRes.status, 413, "Payloads > 256KB must be rejected with 413");
+
+    const plainRes = await fetch(`${BASE}/api/v1/tasks`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${student.token}`,
+        "Content-Type": "text/plain",
+      },
+      body: '{"title":"wrong media type"}',
+    });
+    assert.equal(plainRes.status, 400, "Non-JSON Content-Type must be rejected with 400");
+    console.log("[PASS 21] 256KB payload cap (413) & strict application/json Content-Type (400) verified");
+
+    // 22. Unauthorized PATCH /tasks/:id (403) & cross-team assignee PATCH (403)
+    r = await api("PATCH", `/api/v1/tasks/${adminCreated.id}`, {
+      body: { title: "跨组越权编辑" },
+      headers: { Authorization: `Bearer ${agent.token}` },
+    });
+    assert.equal(r.status, 403, "Other-team user must be blocked from patching task");
+
+    r = await api("PATCH", `/api/v1/tasks/${adminCreated.id}`, {
+      body: { assigneeId: agent.user.id },
+      headers: { Authorization: `Bearer ${student.token}` },
+    });
+    assert.equal(r.status, 403, "Reassigning task to another team member must be blocked with 403");
+    console.log("[PASS 22] Cross-team PATCH /tasks/:id & cross-team assignee update blocked with 403");
+
+    console.log("\nALL 22 E2E SECURITY & FUNCTIONAL CHECKS PASSED!");
   } finally {
     if (createdDocSlugs.length > 0) {
       await prisma.knowledgeDoc.deleteMany({ where: { slug: { in: createdDocSlugs } } }).catch(() => {});

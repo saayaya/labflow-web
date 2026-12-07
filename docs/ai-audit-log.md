@@ -57,3 +57,14 @@
      - **缺陷 D（Next.js 16 路由级 `loading.tsx` 流式渲染吞掉 `404` / `307` 状态码）**：实机 E2E 发现 `/docs/loading.tsx` 与 `/workspace/loading.tsx` 会提前流式输出 HTTP `200`，导致缺失文档不再返回 `404`、未登录访问 `/workspace` 不再返回 `307`。修复：仅保留 `/teams/loading.tsx`，工作台骨架屏改由组件内部 `<Suspense>` 承载，并将真实 HTTP `307`/`404` 校验写入 E2E 套件。
      - **缺陷 E（React 19 严格 Hooks 规范）**：接入 `eslint` + `eslint-config-next` 后发现 `try/catch` 内构造 JSX、Effect 内同步 `setState` 及渲染期调用 `Date.now()` 等 25 项静态问题，已逐条按 React 19 最佳实践彻底重构至 `eslint .` 0 错 0 警。
   4. **CI 与测试体系升级**：新增 `.github/workflows/ci.yml`；单元测试扩充至 11 项（覆盖 Int32 溢出、UTF-8 72 字节限制、ReDoS、`/%5C` 拦截与限流器）；E2E 回归升级为 20 组动态 ID 自清理套件；重采 4 张统一 `1440×900` 无焦点框实机截图。
+
+---
+
+## 审查记录 #5：二次独立对抗盲审（后端纵深安全 + 前端无障碍 + 总评）精准闭环（2026-12-07）
+
+- **评审方式**：合并上述加固并推送 GitHub（且首次 GitHub Actions CI 绿灯通过）后，再次开启三组全新独立只读会话开展第 2 轮严苛盲审，深挖出若干极隐蔽的协议层与状态机细节并逐条闭环：
+  1. **双层独立抗驱逐限流（`src/lib/rate-limit.ts`、`login/route.ts`、`register/route.ts`）**：修复原单实例 `(ip, email)` 限流可被换邮箱绕过及垃圾请求 FIFO 驱逐封禁桶的缺陷；改为登录/注册各自独立实例，先在解析请求体前执行纯 IP 限流、再校验账号级限流，淘汰时先清过期桶再仅淘汰未封禁桶，并对环境变量非法值（`NaN`）强制安全回退。
+  2. **点段归一化开放重定向与协议规范化（`src/lib/markdown-url.ts`）**：修复 `/.//evil.com`、`/..//evil.com` 经 WHATWG `new URL()` 折叠出 `//evil.com` 的绕过，增加归一化后置 `//` 校验与二次解析断言，且 `safeUrlTransform` 返回小写协议 `parsed.href`。
+  3. **流式 256KB 限体与 `TRUST_PROXY=false` 深度隔离（`src/lib/security-core.ts`、`api-response.ts`、`auth.ts`）**：将无 `Content-Length` 的分块请求由 `req.text()` 升级为 `ReadableStream` 逐块计字节超限即 `cancel()` 返 `413`；排查 Next.js 16 源码确认 `req.url` 会无条件受 `X-Forwarded-Proto` 影响，改为直连模式不信 `req.url.protocol` 且非本机 `APP_ORIGIN` 独占 CSRF 白名单；强化生产 `JWT_SECRET` 字符熵与弱词检测；抽离无 `server-only` 依赖的 `security-core.ts` 纳入单元测试。
+  4. **模态框焦点稳定、删除内联报错与 WCAG 2.1 AA 合规（`useModalDialog.ts`、`ConfirmDialog.tsx`、`ToastBanner.tsx`、`TaskBoard.tsx`、`MarkdownView.tsx`）**：抽离共享 `useModalDialog` Hook 通过 ref 解耦回调与加载态，彻底消除 `ToastBanner` 消失或提交时弹窗焦点回跳及加载期焦点逃逸；为 `ConfirmDialog` 增加内联 `role="alert"` 错误展示（解决删除报错被遮罩遮挡）并将警告按钮调深至 `bg-amber-700`（对比度 `5.02:1` 达 AA 标准）；`TaskBoard` 改用派生同步状态根除 300ms 防抖内点重置导致“同步中”永久卡死，并透传 `nowMs` 消除 `TaskCard` 渲染期 `Date.now()`；`MarkdownView` 改为自适应标题降级（`shiftHeadings="auto"`），消除正文从 `##` 起步时详情页 `h1 -> h3` 跳级。
+  5. **性能、移动体验与 CI 健壮性**：`/docs/[slug]` 引入 `React.cache()` 消除 `generateMetadata` 与页面主体双重查库；`prisma.ts` 生产模式强制全局单例与 `WeakMap` 绑定 `busy_timeout`；`/docs` 与 `/teams` SSR 对 `q`/`tag` 长度对齐 API 上限；`WorkspaceClient` 增加跨 Tab 离开未保存文档提示与窄屏防折行优化；`package.json` 对齐 `Node >= 22.9.0`，`ci.yml` 补齐最小 `permissions`、隔离 `ALLOW_PROD_SEED` 及启动超时日志输出；自动化测试扩充至 14 项单元测试与 22 组实机 E2E 回归。

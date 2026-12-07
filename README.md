@@ -122,10 +122,10 @@ erDiagram
 ```
 
 ### 3.4 纵深安全与工程加固清单
-1. **密码、防枚举与认证限流**：`bcryptjs` 恒定时间验证（不存在账号执行 `DUMMY_PASSWORD_HASH` 消除时序侧信道）并按 UTF-8 72 字节防截断；注册先检组存在性与重复邮箱再哈希防 CPU 耗尽；认证端点配备有界容量滑动窗口限流（`429` + `Retry-After`）；瘦身 JWT（附带 `iss`/`aud` 校验，仅存 `sub`）每次验签实时回表 SQLite；生产环境严格拒绝占位符 `JWT_SECRET`。
-2. **双通道隔离、HTTP 安全头与封闭式 CSRF**：浏览器仅种 `HttpOnly; SameSite=Lax` Cookie；携带 `Authorization` 头时严格走 Bearer 通道绝不静默回退 Cookie；公开读接口对失效 Cookie 安全降级为访客视图而不破坏体验；Cookie 写操作与 `/auth/logout` 强制精确同源 `Origin/Referer` 校验（屏蔽 `"null"` 与未授权 `X-Forwarded-Host`）；全局响应注入 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy`、`Permissions-Policy`、`CSP frame-ancestors 'none'`，关闭 `X-Powered-By`，`/api/v1/*` 强制 `Cache-Control: no-store`。
-3. **RBAC、事务一致性与防注入/DoS**：注册硬编码 `role = "MEMBER"` 防提权；普通成员跨组写任务/指派跨组负责人/查他组成员/改删他人文档一致返回 `403`；关键读写操作包入 `prisma.$transaction` 并建立 `creatorId`/`assigneeId`/`authorId`/`[isPublic, updatedAt]` 索引；JSON 请求体限流 `256KB`（`413`），严格 Int32 边界与 ISO-8601 校验拦截 `boolean` 强转与整型溢出。
-4. **防存储型 XSS、ReDoS 与无障碍前端**：`MarkdownView` 禁用 `rehype-raw`、剥离 HAST `node` 杂散属性、`safeUrlTransform` + `sanitizeNextPath` 统一阻断 `javascript:`/`data:`/`//evil.com`/`/\evil.com`/`/%5Cevil.com` 与控制字符；线性时间 `makeExcerpt` 根除大文档 ReDoS；全站采用无障碍自定义 `ConfirmDialog`（替代浏览器原生弹窗）、焦点捕获 `TaskEditModal`、Skip Link、全局 `:focus-visible`、未保存草稿提醒与 `error.tsx` 容错边界。
+1. **密码、防枚举与双层限流**：`bcryptjs` 恒定时间验证（不存在账号执行 `DUMMY_PASSWORD_HASH` 消除时序侧信道）并按 UTF-8 72 字节防截断；登录与注册使用隔离的**纯 IP + (IP, email) 双层抗驱逐滑动窗口限流**（`429` + `Retry-After`），纯 IP 限流前置在请求体解析前执行；瘦身 JWT（附带 `iss`/`aud` 校验，仅存 `sub`）每次验签实时回表 SQLite；生产环境严格拒绝占位符、公开 CI 或低熵 `JWT_SECRET`。
+2. **双通道隔离、HTTP 安全头与封闭式 CSRF**：浏览器仅种 `HttpOnly; SameSite=Lax` Cookie；携带 `Authorization` 头时严格走 Bearer 通道绝不静默回退 Cookie；公开读接口对失效 Cookie 安全降级为访客视图而不破坏体验；Cookie 写操作与 `/auth/logout` 强制精确同源 `Origin/Referer` 校验（非本机 `APP_ORIGIN` 独占白名单，`TRUST_PROXY=false` 时不信 `X-Forwarded-Host`/`X-Forwarded-Proto` 及框架注入协议）；全局响应注入 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy`、`Permissions-Policy`、`CSP frame-ancestors 'none'`，关闭 `X-Powered-By`，`/api/v1/*` 强制 `Cache-Control: no-store`。
+3. **RBAC、事务一致性与防注入/DoS**：注册硬编码 `role = "MEMBER"` 防提权；普通成员跨组写任务/指派跨组负责人/查他组成员/改删他人文档一致返回 `403`；关键读写操作包入 `prisma.$transaction` 并建立 `creatorId`/`assigneeId`/`authorId`/`[isPublic, updatedAt]` 索引；JSON 请求体通过 `ReadableStream` 流式逐块计字节硬限 `256KB`（`413`，防无 `Content-Length` 分块 OOM），严格 Int32 边界与 ISO-8601 校验拦截 `boolean` 强转与整型溢出。
+4. **防存储型 XSS、ReDoS 与无障碍前端**：`MarkdownView` 禁用 `rehype-raw`、剥离 HAST `node` 杂散属性、自适应标题降级（杜绝 `h1->h3` 跳级且全页唯一 `<h1>`）；`safeUrlTransform` + `sanitizeNextPath` 统一阻断 `javascript:`/`data:`/`//evil.com`/`/\evil.com`/`/%5Cevil.com`/`/.//evil.com` 点段折叠与控制字符；线性时间 `makeExcerpt` 根除大文档 ReDoS；全站采用稳定无障碍 `useModalDialog` + `ConfirmDialog`（内联错误展示、WCAG AA 对比度）、`TaskStatsBar`、Skip Link、全局 `:focus-visible`、未保存草稿跨 Tab/刷新提醒与 `error.tsx` 容错边界。
 5. **作业 2 契约预留与 CI 自动化**：冻结统一错误码与 `meta.total` / `meta.hasMore` 分页元信息，支持 Bearer Token、`dueBefore`/`updatedAfter` 增量检索、不可变加密随机 ASCII `slug` 与 `DELETE` 审计回执；配置 `.github/workflows/ci.yml` 自动执行类型检查、ESLint、单元测试、数据库迁移、生产构建与实机端到端回归。
 
 ### 3.5 项目目录结构
@@ -139,15 +139,16 @@ labflow-web/
 │   ├── migrations/              # 版本化 SQL 迁移历史
 │   └── seed.ts                  # 幂等演示数据（含生产环境防误播保护）
 ├── scripts/
-│   ├── unit.test.ts             # 11 项 Node 原生单元测试（校验器/ReDoS/URL/限流器）
-│   └── verify-e2e.mjs           # 20 组实机端到端安全与功能回归测试
+│   ├── unit.test.ts             # 14 项 Node 原生单元测试（校验器/ReDoS/URL/限流器/流式限体/CSRF）
+│   └── verify-e2e.mjs           # 22 组实机端到端安全与功能回归测试
 ├── src/
 │   ├── types/api.ts             # 前后端共享纯 TS DTO 与错误码枚举
-│   ├── lib/                     # prisma 单飞 WAL / auth / rate-limit / validators / api-response / markdown-url
+│   ├── lib/                     # prisma 单例 WAL / auth / security-core / rate-limit / validators / api-response / markdown-url
 │   ├── services/                # team / task / doc 事务化业务逻辑层（server-only）
 │   ├── components/
 │   │   ├── tasks/               # TaskStatsBar / TaskFilterBar / TaskCreateForm / TaskCard / TaskEditModal / task-utils
-│   │   ├── ConfirmDialog.tsx    # 无障碍自定义危险操作确认弹窗
+│   │   ├── useModalDialog.ts    # 稳定无障碍弹窗焦点捕获与滚动锁 Hook
+│   │   ├── ConfirmDialog.tsx    # 无障碍自定义危险操作确认弹窗（支持内联报错）
 │   │   ├── ToastBanner.tsx      # 轻量操作反馈条
 │   │   └── ...                  # Navbar / NavLinks / AuthNavStatus / WorkspaceClient / TaskBoard / TeamManager / DocEditor / MarkdownView
 │   └── app/                     # SSG 首页 & 登录 / SSR teams & docs / workspace / error & not-found / api/v1/*
@@ -188,7 +189,7 @@ labflow-web/
 ## 五、本地运行与自动化验证说明
 
 ### 5.1 环境要求
-- Node.js `>= 22.0.0`（已在 `package.json#engines` 声明，推荐 22/24 LTS）与 `npm`
+- Node.js `>= 22.9.0`（已在 `package.json#engines` 声明，支持 `--env-file-if-exists`，推荐 22.9+ / 24 LTS）与 `npm`
 - 无需安装 MySQL/PostgreSQL，SQLite 驱动随 Prisma 6 自带
 
 ### 5.2 四步一键启动
@@ -223,7 +224,7 @@ npm run dev
 ### 5.4 一键自动化验证（可完全复现）
 
 ```bash
-# 1. 类型检查 + ESLint 静态检查 + 11 项单元测试
+# 1. 类型检查 + ESLint 静态检查 + 14 项单元测试
 npm run typecheck
 npm run lint
 npm test
@@ -231,7 +232,7 @@ npm test
 # 2. 生产构建（确认路由表 / 与 /login 为 ○ Static，/teams /docs /workspace 为 ƒ Dynamic）
 npm run build
 
-# 3. 启动生产服务后，另开终端运行 20 组实机端到端安全与功能回归测试
+# 3. 启动生产服务后，另开终端运行 22 组实机端到端安全与功能回归测试
 npm run start
 # 在新终端执行：
 npm run test:e2e
