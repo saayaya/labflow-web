@@ -56,9 +56,13 @@ export async function listTasks(
     if (filter.teamId !== undefined && filter.teamId !== user.teamId) {
       throw new AppError(403, "FORBIDDEN", "普通成员无权查看其他课题组的任务");
     }
-    andConditions.push({
-      OR: [{ teamId: user.teamId }, { creatorId: user.id }, { assigneeId: user.id }],
-    });
+    if (filter.teamId !== undefined) {
+      andConditions.push({ teamId: filter.teamId });
+    } else {
+      andConditions.push({
+        OR: [{ teamId: user.teamId }, { creatorId: user.id }, { assigneeId: user.id }],
+      });
+    }
   } else if (filter.teamId !== undefined) {
     andConditions.push({ teamId: filter.teamId });
   }

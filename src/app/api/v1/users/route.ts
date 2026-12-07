@@ -32,9 +32,11 @@ export async function GET(req: Request) {
       targetTeamId = user.teamId;
     }
 
+    const MAX_USERS = 200;
     const rows = await prisma.user.findMany({
       where: targetTeamId ? { teamId: targetTeamId } : undefined,
       orderBy: { id: "asc" },
+      take: MAX_USERS + 1,
       select: {
         id: true,
         name: true,
@@ -45,7 +47,10 @@ export async function GET(req: Request) {
       },
     });
 
-    const data: SafeUserDTO[] = rows.map((u) => ({
+    const hasMore = rows.length > MAX_USERS;
+    const sliced = hasMore ? rows.slice(0, MAX_USERS) : rows;
+
+    const data: SafeUserDTO[] = sliced.map((u) => ({
       id: u.id,
       ...(user.role === "ADMIN" && "email" in u && typeof u.email === "string"
         ? { email: u.email }
@@ -56,7 +61,7 @@ export async function GET(req: Request) {
       team: u.team,
     }));
 
-    return okResponse(data, { meta: { total: data.length } });
+    return okResponse(data, { meta: { total: data.length, limit: MAX_USERS, hasMore } });
   } catch (err) {
     return handleApiError(err);
   }
