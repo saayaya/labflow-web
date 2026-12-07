@@ -8,6 +8,8 @@ import {
   Users,
 } from "lucide-react";
 
+const CODE_CLS = "rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-800";
+
 /**
  * 首页严格保持纯静态生成（SSG: ○ Static），构建期一次产出 HTML，首屏零数据库等待。
  */
@@ -61,7 +63,7 @@ export default function HomePage() {
 
       {/* 核心能力矩阵 */}
       <section aria-labelledby="features-heading" className="space-y-4">
-        <div className="flex items-baseline justify-between">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="features-heading" className="text-xl font-bold text-slate-900">
             工程架构亮点（精准对齐课程主线）
           </h2>
@@ -75,8 +77,9 @@ export default function HomePage() {
             </div>
             <h3 className="font-semibold text-slate-900">多策略混合渲染</h3>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-              首页 SSG 极速直出，<code>/teams</code> 与 <code>/docs</code> 显式{" "}
-              <code>force-dynamic</code> 实时 SSR，工作台仅对交互岛水合。
+              首页 SSG 极速直出，<code className={CODE_CLS}>/teams</code> 与{" "}
+              <code className={CODE_CLS}>/docs</code> 显式{" "}
+              <code className={CODE_CLS}>force-dynamic</code> 实时 SSR，工作台仅对交互岛水合。
             </p>
           </article>
 
@@ -86,8 +89,8 @@ export default function HomePage() {
             </div>
             <h3 className="font-semibold text-slate-900">纵深安全防线</h3>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-              bcrypt 加盐哈希、瘦身 JWT 实时回表、无回退双通道鉴权、封闭式 Origin CSRF 校验与
-              Prisma <code>Restrict</code> 防误删。
+              bcrypt 恒定时间验证、瘦身 JWT 实时回表、登录限流、封闭式 Origin CSRF 校验与 Prisma{" "}
+              <code className={CODE_CLS}>Restrict</code> 防误删。
             </p>
           </article>
 
@@ -97,7 +100,7 @@ export default function HomePage() {
             </div>
             <h3 className="font-semibold text-slate-900">看板 + 知识沉淀</h3>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-              三列任务看板支持逾期/48h 到期追踪；Markdown 文档默认禁原始 HTML 并白名单校验链接协议，防存储型 XSS。
+              三列任务看板支持统计概览与逾期追踪；Markdown 文档默认禁原始 HTML 并白名单校验链接协议，防存储型 XSS。
             </p>
           </article>
 
@@ -107,8 +110,9 @@ export default function HomePage() {
             </div>
             <h3 className="font-semibold text-slate-900">作业 2 Agent 就绪</h3>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-              冻结 <code>/api/v1/*</code> 契约与错误码，支持 Bearer Token、<code>dueBefore</code>
-              、<code>updatedAfter</code> 与删除审计回执。
+              冻结 <code className={CODE_CLS}>/api/v1/*</code> 契约与错误码，支持 Bearer Token、
+              <code className={CODE_CLS}>dueBefore</code>、
+              <code className={CODE_CLS}>updatedAfter</code> 与删除审计回执。
             </p>
           </article>
         </div>

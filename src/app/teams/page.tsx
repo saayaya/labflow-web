@@ -1,9 +1,15 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { BookOpen, FolderKanban, MapPin, Search, Users } from "lucide-react";
 import { listTeams } from "@/services/team.service";
 
 // 必须显式声明 force-dynamic，避免 Next.js 16 在 next build 时把课题组列表冻结成静态快照
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "课题组与项目小组",
+  description: "实时服务端渲染（SSR）展示全部课题组信息、成员规模与公开文档计数。",
+};
 
 interface TeamsPageProps {
   searchParams: Promise<{ q?: string }>;
@@ -27,15 +33,16 @@ export default async function TeamsPage({ searchParams }: TeamsPageProps) {
           </p>
         </div>
 
-        <form method="GET" action="/teams" className="flex items-center gap-2">
-          <div className="relative">
+        <form key={keyword} method="GET" action="/teams" className="flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-56">
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
             <input
               type="text"
               name="q"
+              aria-label="搜索课题组编号、名称或地点"
               defaultValue={keyword}
               placeholder="搜索编号、名称或地点..."
-              className="w-56 rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
             />
           </div>
           <button
@@ -84,7 +91,7 @@ export default async function TeamsPage({ searchParams }: TeamsPageProps) {
               </div>
 
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 text-xs text-slate-600">
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-4">
                   <span className="inline-flex items-center gap-1">
                     <Users className="h-3.5 w-3.5 text-slate-400" />
                     {team.counts?.members ?? 0} 名成员

@@ -77,21 +77,16 @@ export function AuthNavStatus() {
   }
 
   return (
-    <div className="flex items-center gap-2">
-      {logoutError && (
-        <span className="text-xs font-medium text-rose-600" role="alert">
-          {logoutError}
-        </span>
-      )}
+    <div className="relative flex items-center gap-2">
       <Link
         href="/workspace"
         title={`${user.name} (${user.role})`}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700 sm:px-3"
       >
         <UserIcon className="h-4 w-4 shrink-0 text-indigo-600" />
-        <span className="max-w-[160px] truncate">{user.name}</span>
+        <span className="max-w-[88px] truncate sm:max-w-[160px]">{user.name}</span>
         {user.role === "ADMIN" && (
-          <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+          <span className="hidden rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700 sm:inline">
             ADMIN
           </span>
         )}
@@ -100,12 +95,21 @@ export function AuthNavStatus() {
         type="button"
         onClick={handleLogout}
         disabled={loggingOut}
+        aria-label="退出登录"
         className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
         title="退出登录"
       >
         <LogOut className="h-4 w-4" />
         <span className="hidden sm:inline">{loggingOut ? "退出中..." : "退出"}</span>
       </button>
+      {logoutError && (
+        <span
+          role="alert"
+          className="absolute top-full right-0 mt-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-rose-700 shadow-xs"
+        >
+          {logoutError}
+        </span>
+      )}
     </div>
   );
 }
