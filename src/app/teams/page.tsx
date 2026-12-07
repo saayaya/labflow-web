@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BookOpen, FolderKanban, MapPin, Search, Users } from "lucide-react";
+import { MAX_SEARCH_QUERY_LENGTH } from "@/lib/validators";
 import { listTeams } from "@/services/team.service";
 
 // 必须显式声明 force-dynamic，避免 Next.js 16 在 next build 时把课题组列表冻结成静态快照
@@ -17,7 +18,7 @@ interface TeamsPageProps {
 
 export default async function TeamsPage({ searchParams }: TeamsPageProps) {
   const { q } = await searchParams;
-  const keyword = typeof q === "string" ? q.trim() : "";
+  const keyword = typeof q === "string" ? q.trim().slice(0, MAX_SEARCH_QUERY_LENGTH) : "";
   const teams = await listTeams(keyword || undefined);
 
   return (

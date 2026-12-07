@@ -7,6 +7,7 @@ import type { SafeUserDTO, TaskDTO, TaskStatus } from "@/types/api";
 interface TaskCardProps {
   task: TaskDTO;
   colIdx: number;
+  nowMs: number;
   currentUser: SafeUserDTO;
   isBusy: boolean;
   onEdit: (task: TaskDTO) => void;
@@ -17,6 +18,7 @@ interface TaskCardProps {
 export function TaskCard({
   task,
   colIdx,
+  nowMs,
   currentUser,
   isBusy,
   onEdit,
@@ -25,7 +27,7 @@ export function TaskCard({
 }: TaskCardProps) {
   const col = COLUMNS[colIdx];
   const prio = PRIORITY_STYLE[task.priority];
-  const due = getDueBadge(task.dueDate, task.status);
+  const due = getDueBadge(task.dueDate, task.status, nowMs);
   const canEdit =
     currentUser.role === "ADMIN" ||
     task.creatorId === currentUser.id ||
@@ -105,6 +107,7 @@ export function TaskCard({
             <button
               type="button"
               disabled={isBusy}
+              aria-label={`${col.prevAction}：${task.title}`}
               onClick={() => onStatusMove(task, COLUMNS[colIdx - 1].key)}
               className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
             >
@@ -118,6 +121,7 @@ export function TaskCard({
             <button
               type="button"
               disabled={isBusy}
+              aria-label={`${col.nextAction}：${task.title}`}
               onClick={() => onStatusMove(task, COLUMNS[colIdx + 1].key)}
               className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50"
             >

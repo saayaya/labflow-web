@@ -27,6 +27,7 @@ export function TeamManager({
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [pendingDelete, setPendingDelete] = useState<TeamDTO | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "error" | "ok"; text: string } | null>(null);
 
   function resetForm() {
@@ -84,6 +85,7 @@ export function TeamManager({
     if (!pendingDelete) return;
     const team = pendingDelete;
     setDeletingId(team.id);
+    setDeleteError(null);
     setFeedback(null);
     try {
       const res = await fetch(`/api/v1/teams/${team.id}`, {
@@ -92,18 +94,18 @@ export function TeamManager({
       });
       const json = (await res.json()) as ApiResponse<unknown>;
       if (!res.ok || !json.ok) {
-        setFeedback({ type: "error", text: !json.ok ? json.error.message : "删除失败" });
-        setPendingDelete(null);
+        setDeleteError(!json.ok ? json.error.message : "删除失败");
         return;
       }
       if (editingId === team.id) {
         resetForm();
       }
       setPendingDelete(null);
+      setDeleteError(null);
       await onTeamsChange();
       setFeedback({ type: "ok", text: `已安全删除空课题组 [${team.code}]` });
     } catch {
-      setFeedback({ type: "error", text: "网络异常，删除课题组失败" });
+      setDeleteError("网络异常，删除课题组失败，请重试");
     } finally {
       setDeletingId(null);
     }
@@ -300,7 +302,10 @@ export function TeamManager({
                         <button
                           type="button"
                           disabled={deletingId === t.id}
-                          onClick={() => setPendingDelete(t)}
+                          onClick={() => {
+                            setDeleteError(null);
+                            setPendingDelete(t);
+                          }}
                           aria-label={`删除课题组：${t.name}`}
                           className="rounded border border-rose-200 p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:opacity-40"
                           title="仅空组可删（Restrict 防误删）"
@@ -328,8 +333,12 @@ export function TeamManager({
         confirmLabel="确认删除"
         tone="danger"
         loading={pendingDelete !== null && deletingId === pendingDelete.id}
+        error={deleteError}
         onConfirm={confirmDeleteTeam}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => {
+          setPendingDelete(null);
+          setDeleteError(null);
+        }}
       />
     </div>
   );

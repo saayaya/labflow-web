@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { CheckCircle2, X } from "lucide-react";
 
 interface ToastBannerProps {
@@ -10,11 +10,19 @@ interface ToastBannerProps {
 }
 
 export function ToastBanner({ message, onDismiss, autoHideMs = 3500 }: ToastBannerProps) {
+  const onDismissRef = useRef(onDismiss);
+
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  });
+
   useEffect(() => {
     if (!message) return;
-    const timer = setTimeout(onDismiss, autoHideMs);
+    const timer = setTimeout(() => {
+      onDismissRef.current();
+    }, autoHideMs);
     return () => clearTimeout(timer);
-  }, [message, onDismiss, autoHideMs]);
+  }, [message, autoHideMs]);
 
   if (!message) return null;
 

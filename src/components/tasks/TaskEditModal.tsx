@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useModalDialog } from "@/components/useModalDialog";
 import { safeIsoFromLocalInput, toLocalDatetimeInput } from "@/components/tasks/task-utils";
 import type { ApiResponse, SafeUserDTO, TaskDTO, TaskPriority, TaskStatus } from "@/types/api";
 
@@ -11,9 +12,6 @@ interface TaskEditModalProps {
   onSaved: (task: TaskDTO) => Promise<void>;
   onClose: () => void;
 }
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function TaskEditModal({ task, members, onSaved, onClose }: TaskEditModalProps) {
   const [title, setTitle] = useState(task.title);
@@ -27,53 +25,20 @@ export function TaskEditModal({ task, members, onSaved, onClose }: TaskEditModal
 
   const modalRef = useRef<HTMLFormElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  useModalDialog({
+    open: true,
+    disabled: saving,
+    onClose,
+    containerRef: modalRef,
+    initialFocusRef: titleInputRef,
+  });
 
   const selectableAssignees = members.filter((m) => m.teamId === task.teamId);
   const fallbackAssignee =
     task.assignee && !selectableAssignees.some((m) => m.id === task.assignee?.id)
       ? task.assignee
       : null;
-
-  useEffect(() => {
-    prevFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    titleInputRef.current?.focus();
-
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        if (!saving) {
-          e.preventDefault();
-          onClose();
-        }
-        return;
-      }
-      if (e.key === "Tab" && modalRef.current) {
-        const focusables = Array.from(
-          modalRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = prevOverflow;
-      prevFocusRef.current?.focus();
-    };
-  }, [saving, onClose]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -129,11 +94,12 @@ export function TaskEditModal({ task, members, onSaved, onClose }: TaskEditModal
     >
       <form
         ref={modalRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="edit-task-heading"
         onSubmit={handleSubmit}
-        className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+        className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl focus:outline-none"
       >
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h2 id="edit-task-heading" className="text-base font-bold text-slate-900">

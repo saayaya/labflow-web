@@ -55,11 +55,11 @@ export function safeIsoFromLocalInput(val: string): { ok: true; value: string | 
   return { ok: true, value: d.toISOString() };
 }
 
-export function getDueBadge(dueDate: string | null, status: TaskStatus) {
+export function getDueBadge(dueDate: string | null, status: TaskStatus, nowMs: number) {
   if (!dueDate || status === "DONE") return null;
   const dueMs = new Date(dueDate).getTime();
   if (Number.isNaN(dueMs)) return null;
-  const diffMs = dueMs - Date.now();
+  const diffMs = dueMs - nowMs;
   if (diffMs < 0) {
     return { text: "已逾期", cls: "bg-rose-100 text-rose-800", icon: AlertTriangle };
   }

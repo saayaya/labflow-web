@@ -1,3 +1,4 @@
+import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -15,63 +16,68 @@ interface DocDetailPageProps {
   params: Promise<{ slug: string }>;
 }
 
-export async function generateMetadata({ params }: DocDetailPageProps): Promise<Metadata> {
-  const { slug: rawSlug } = await params;
+type DocLoadResult =
+  | { kind: "ok"; doc: DocDetailDTO }
+  | { kind: "not_found" }
+  | { kind: "denied"; status: 401 | 403; message: string };
+
+/**
+ * 请求级 React.cache() 去重：generateMetadata 与页面渲染共享同一次鉴权与 SQLite 查询。
+ */
+const loadDocForRequest = cache(async (rawSlug: string): Promise<DocLoadResult> => {
   const parsedSlug = slugSchema.safeParse(rawSlug);
   if (!parsedSlug.success) {
-    return { title: "文档不存在" };
-  }
-
-  try {
-    const user = await getServerCookieUser();
-    const doc = await getDocBySlug(user, parsedSlug.data);
-    return {
-      title: doc.title,
-      description: makeExcerpt(doc.contentMd, 160),
-    };
-  } catch (err) {
-    if (err instanceof AppError && (err.status === 401 || err.status === 403)) {
-      return { title: "访问受限" };
-    }
-    return { title: "文档不存在" };
-  }
-}
-
-export default async function DocDetailPage({ params }: DocDetailPageProps) {
-  const { slug: rawSlug } = await params;
-  const parsedSlug = slugSchema.safeParse(rawSlug);
-  if (!parsedSlug.success) {
-    notFound();
+    return { kind: "not_found" };
   }
 
   const user = await getServerCookieUser();
-
-  let doc: DocDetailDTO | null = null;
-  let accessDenied: { status: 401 | 403; message: string } | null = null;
-
   try {
-    doc = await getDocBySlug(user, parsedSlug.data);
+    const doc = await getDocBySlug(user, parsedSlug.data);
+    return { kind: "ok", doc };
   } catch (err) {
     if (err instanceof AppError && err.status === 404) {
-      notFound();
+      return { kind: "not_found" };
     }
     if (err instanceof AppError && (err.status === 401 || err.status === 403)) {
-      accessDenied = { status: err.status, message: err.message };
-    } else {
-      throw err;
+      return { kind: "denied", status: err.status, message: err.message };
     }
+    throw err;
+  }
+});
+
+export async function generateMetadata({ params }: DocDetailPageProps): Promise<Metadata> {
+  const { slug } = await params;
+  const result = await loadDocForRequest(slug);
+  if (result.kind === "ok") {
+    return {
+      title: result.doc.title,
+      description: makeExcerpt(result.doc.contentMd, 160),
+    };
+  }
+  if (result.kind === "denied") {
+    return { title: "访问受限" };
+  }
+  return { title: "文档不存在" };
+}
+
+export default async function DocDetailPage({ params }: DocDetailPageProps) {
+  const { slug } = await params;
+  const result = await loadDocForRequest(slug);
+
+  if (result.kind === "not_found") {
+    notFound();
   }
 
-  if (accessDenied) {
+  if (result.kind === "denied") {
     return (
       <div className="mx-auto max-w-lg rounded-2xl border border-amber-200 bg-amber-50 p-8 text-center">
         <ShieldAlert className="mx-auto h-8 w-8 text-amber-600" />
         <h1 className="mt-3 text-lg font-bold text-amber-950">访问受限</h1>
-        <p className="mt-2 text-sm text-amber-900">{accessDenied.message}</p>
+        <p className="mt-2 text-sm text-amber-900">{result.message}</p>
         <div className="mt-5 flex justify-center gap-3">
-          {accessDenied.status === 401 && (
+          {result.status === 401 && (
             <Link
-              href={`/login?next=/docs/${encodeURIComponent(parsedSlug.data)}`}
+              href={`/login?next=/docs/${encodeURIComponent(slug)}`}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
             >
               去登录
@@ -88,9 +94,7 @@ export default async function DocDetailPage({ params }: DocDetailPageProps) {
     );
   }
 
-  if (!doc) {
-    notFound();
-  }
+  const { doc } = result;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">

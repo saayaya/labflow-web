@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ToastBanner } from "@/components/ToastBanner";
@@ -31,7 +31,8 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
   const [members, setMembers] = useState<SafeUserDTO[]>([]);
   const [membersError, setMembersError] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [completedUrl, setCompletedUrl] = useState<string | null>(null);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -47,44 +48,15 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
   const [showCreate, setShowCreate] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
   const [pendingDelete, setPendingDelete] = useState<TaskDTO | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const hasLoadedOnceRef = useRef(false);
 
   const hasActiveFilters = Boolean(
     q.trim() || filterPriority || filterTeamId || mineOnly || overdueOnly
   );
 
-  function markRefreshingIfLoaded() {
-    if (hasLoadedOnceRef.current) {
-      setRefreshing(true);
-    }
-  }
-
-  function handleResetFilters() {
-    markRefreshingIfLoaded();
-    setQ("");
-    setDebouncedQ("");
-    setFilterPriority("");
-    setFilterTeamId("");
-    setMineOnly(false);
-    setOverdueOnly(false);
-  }
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedQ((prev) => {
-        const next = q.trim();
-        if (next !== prev && hasLoadedOnceRef.current) {
-          setRefreshing(true);
-        }
-        return next;
-      });
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [q]);
-
-  const buildTasksUrl = useCallback(() => {
+  const currentUrl = useMemo(() => {
     const sp = new URLSearchParams();
     if (debouncedQ) sp.set("q", debouncedQ);
     if (filterPriority) sp.set("priority", filterPriority);
@@ -95,24 +67,41 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
     return query ? `/api/v1/tasks?${query}` : "/api/v1/tasks";
   }, [debouncedQ, filterPriority, filterTeamId, mineOnly, overdueOnly, currentUser.role]);
 
+  // 派生同步状态：绝不会在 300ms 防抖内快速点击重置时永久卡死
+  const refreshing =
+    !initialLoading && (manualRefreshing || (completedUrl !== null && completedUrl !== currentUrl));
+
+  function handleResetFilters() {
+    setQ("");
+    setDebouncedQ("");
+    setFilterPriority("");
+    setFilterTeamId("");
+    setMineOnly(false);
+    setOverdueOnly(false);
+  }
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQ(q.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+
   const loadTasks = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
-    if (!hasLoadedOnceRef.current) {
-      setInitialLoading(true);
-    } else {
-      setRefreshing(true);
-    }
+    setManualRefreshing(true);
     setErrorMsg(null);
 
     try {
-      const res = await fetch(buildTasksUrl(), {
+      const res = await fetch(currentUrl, {
         credentials: "same-origin",
         signal: controller.signal,
       });
       const json = (await res.json()) as ApiResponse<TaskDTO[]>;
+      if (controller.signal.aborted || abortRef.current !== controller) return;
       if (!res.ok || !json.ok) {
         setErrorMsg(!json.ok ? json.error.message : "加载任务失败");
         return;
@@ -120,17 +109,19 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
       setTasks(json.data);
       setTotalCount(typeof json.meta?.total === "number" ? json.meta.total : json.data.length);
       setNowMs(Date.now());
-      hasLoadedOnceRef.current = true;
+      setCompletedUrl(currentUrl);
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        return;
+      }
       setErrorMsg("网络错误，无法加载任务列表");
     } finally {
       if (abortRef.current === controller) {
         setInitialLoading(false);
-        setRefreshing(false);
+        setManualRefreshing(false);
       }
     }
-  }, [buildTasksUrl]);
+  }, [currentUrl]);
 
   const loadMembers = useCallback(async () => {
     setMembersError(null);
@@ -152,7 +143,7 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    fetch(buildTasksUrl(), {
+    fetch(currentUrl, {
       credentials: "same-origin",
       signal: controller.signal,
     })
@@ -161,31 +152,40 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
         json: (await res.json()) as ApiResponse<TaskDTO[]>,
       }))
       .then(({ ok, json }) => {
+        if (controller.signal.aborted || abortRef.current !== controller) return;
         if (!ok || !json.ok) {
           setErrorMsg(!json.ok ? json.error.message : "加载任务失败");
+          setCompletedUrl(currentUrl);
           return;
         }
         setErrorMsg(null);
         setTasks(json.data);
         setTotalCount(typeof json.meta?.total === "number" ? json.meta.total : json.data.length);
         setNowMs(Date.now());
-        hasLoadedOnceRef.current = true;
+        setCompletedUrl(currentUrl);
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          controller.signal.aborted ||
+          abortRef.current !== controller ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
         setErrorMsg("网络错误，无法加载任务列表");
+        setCompletedUrl(currentUrl);
       })
       .finally(() => {
         if (abortRef.current === controller) {
           setInitialLoading(false);
-          setRefreshing(false);
+          setManualRefreshing(false);
         }
       });
 
     return () => {
       controller.abort();
     };
-  }, [buildTasksUrl]);
+  }, [currentUrl]);
 
   useEffect(() => {
     let active = true;
@@ -256,11 +256,16 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
     }
   }
 
+  function handleRequestDelete(task: TaskDTO) {
+    setDeleteError(null);
+    setPendingDelete(task);
+  }
+
   async function confirmDeleteTask() {
     if (!pendingDelete) return;
     const task = pendingDelete;
     setBusyTaskId(task.id);
-    setErrorMsg(null);
+    setDeleteError(null);
     try {
       const res = await fetch(`/api/v1/tasks/${task.id}`, {
         method: "DELETE",
@@ -268,15 +273,16 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
       });
       const json = (await res.json()) as ApiResponse<unknown>;
       if (!res.ok || !json.ok) {
-        setErrorMsg(!json.ok ? json.error.message : "删除失败");
+        setDeleteError(!json.ok ? json.error.message : "删除失败");
         return;
       }
       setTasks((prev) => prev.filter((t) => t.id !== task.id));
       setTotalCount((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
       setToastMsg(`已删除任务《${task.title}》`);
       setPendingDelete(null);
+      setDeleteError(null);
     } catch {
-      setErrorMsg("网络错误，删除任务失败");
+      setDeleteError("网络错误，删除任务失败，请重试");
     } finally {
       setBusyTaskId(null);
     }
@@ -298,22 +304,10 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
         refreshing={refreshing}
         showCreate={showCreate}
         onQChange={setQ}
-        onTeamChange={(v) => {
-          markRefreshingIfLoaded();
-          setFilterTeamId(v);
-        }}
-        onPriorityChange={(v) => {
-          markRefreshingIfLoaded();
-          setFilterPriority(v);
-        }}
-        onMineOnlyChange={(v) => {
-          markRefreshingIfLoaded();
-          setMineOnly(v);
-        }}
-        onOverdueOnlyChange={(v) => {
-          markRefreshingIfLoaded();
-          setOverdueOnly(v);
-        }}
+        onTeamChange={setFilterTeamId}
+        onPriorityChange={setFilterPriority}
+        onMineOnlyChange={setMineOnly}
+        onOverdueOnlyChange={setOverdueOnly}
         onResetFilters={handleResetFilters}
         onToggleCreate={() => setShowCreate((v) => !v)}
       />
@@ -414,10 +408,11 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
                         key={task.id}
                         task={task}
                         colIdx={colIdx}
+                        nowMs={nowMs}
                         currentUser={currentUser}
                         isBusy={busyTaskId === task.id}
                         onEdit={setEditingTask}
-                        onRequestDelete={setPendingDelete}
+                        onRequestDelete={handleRequestDelete}
                         onStatusMove={handleStatusMove}
                       />
                     ))
@@ -450,8 +445,12 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
         confirmLabel="确认删除"
         tone="danger"
         loading={pendingDelete !== null && busyTaskId === pendingDelete.id}
+        error={deleteError}
         onConfirm={confirmDeleteTask}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => {
+          setPendingDelete(null);
+          setDeleteError(null);
+        }}
       />
     </div>
   );

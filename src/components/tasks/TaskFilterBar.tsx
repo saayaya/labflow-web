@@ -44,8 +44,8 @@ export function TaskFilterBar({
 }: TaskFilterBarProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative">
+      <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
+        <div className="relative w-full sm:w-auto">
           <label htmlFor="task-search-input" className="sr-only">
             搜索任务标题或描述
           </label>
@@ -65,7 +65,7 @@ export function TaskFilterBar({
             aria-label="按课题组筛选"
             value={filterTeamId}
             onChange={(e) => onTeamChange(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-700"
+            className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-700 sm:w-auto"
           >
             <option value="">全部课题组</option>
             {teams.map((t) => (
@@ -80,7 +80,7 @@ export function TaskFilterBar({
           aria-label="按优先级筛选"
           value={filterPriority}
           onChange={(e) => onPriorityChange(e.target.value as "" | TaskPriority)}
-          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-700"
+          className="w-full max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-700 sm:w-auto"
         >
           <option value="">全部优先级</option>
           <option value="HIGH">高优先级</option>

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
 import { AlertTriangle, X } from "lucide-react";
+import { useModalDialog } from "@/components/useModalDialog";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -11,12 +12,10 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   tone?: "danger" | "warning";
   loading?: boolean;
+  error?: string | null;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
-
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function ConfirmDialog({
   open,
@@ -26,6 +25,7 @@ export function ConfirmDialog({
   cancelLabel = "取消",
   tone = "danger",
   loading = false,
+  error = null,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -33,50 +33,14 @@ export function ConfirmDialog({
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    cancelBtnRef.current?.focus();
-
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        if (!loading) {
-          e.preventDefault();
-          onCancel();
-        }
-        return;
-      }
-      if (e.key === "Tab" && dialogRef.current) {
-        const focusables = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = prevOverflow;
-      previousFocusRef.current?.focus();
-    };
-  }, [open, loading, onCancel]);
+  useModalDialog({
+    open,
+    disabled: loading,
+    onClose: onCancel,
+    containerRef: dialogRef,
+    initialFocusRef: cancelBtnRef,
+  });
 
   if (!open) return null;
 
@@ -93,17 +57,18 @@ export function ConfirmDialog({
     >
       <div
         ref={dialogRef}
+        tabIndex={-1}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descId}
-        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl focus:outline-none"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
               className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                isDanger ? "bg-rose-100 text-rose-600" : "bg-amber-100 text-amber-600"
+                isDanger ? "bg-rose-100 text-rose-600" : "bg-amber-100 text-amber-700"
               }`}
             >
               <AlertTriangle className="h-5 w-5" />
@@ -129,6 +94,15 @@ export function ConfirmDialog({
           </button>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700"
+          >
+            {error}
+          </div>
+        )}
+
         <div className="mt-6 flex justify-end gap-2.5">
           <button
             ref={cancelBtnRef}
@@ -148,7 +122,7 @@ export function ConfirmDialog({
             className={`rounded-lg px-4 py-2 text-sm font-medium text-white shadow-xs transition disabled:opacity-60 ${
               isDanger
                 ? "bg-rose-600 hover:bg-rose-700"
-                : "bg-amber-600 hover:bg-amber-700"
+                : "bg-amber-700 hover:bg-amber-800"
             }`}
           >
             {loading ? "处理中..." : confirmLabel}

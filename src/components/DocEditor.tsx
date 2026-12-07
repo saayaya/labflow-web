@@ -16,6 +16,7 @@ import type {
 interface DocEditorProps {
   currentUser: SafeUserDTO;
   teams: TeamDTO[];
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 interface DraftSnapshot {
@@ -34,7 +35,7 @@ type PendingSwitchAction =
   | { kind: "create" }
   | { kind: "select"; slug: string };
 
-export function DocEditor({ currentUser, teams }: DocEditorProps) {
+export function DocEditor({ currentUser, teams, onDirtyChange }: DocEditorProps) {
   const [docs, setDocs] = useState<DocSummaryDTO[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingDoc, setLoadingDoc] = useState(false);
@@ -51,6 +52,7 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
   const [saving, setSaving] = useState(false);
   const [deletingSlug, setDeletingSlug] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DocSummaryDTO | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitchAction | null>(null);
   const [feedback, setFeedback] = useState<{ type: "error" | "ok"; text: string } | null>(null);
 
@@ -77,6 +79,20 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
       isPublic !== savedSnapshot.isPublic ||
       teamId !== savedSnapshot.teamId ||
       contentMd !== savedSnapshot.contentMd);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
 
   const loadDocs = useCallback(async (): Promise<boolean> => {
     setLoadingList(true);
@@ -309,6 +325,7 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
     if (!pendingDelete) return;
     const doc = pendingDelete;
     setDeletingSlug(doc.slug);
+    setDeleteError(null);
     setFeedback(null);
     try {
       const res = await fetch(`/api/v1/docs/${encodeURIComponent(doc.slug)}`, {
@@ -317,10 +334,11 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
       });
       const json = (await res.json()) as ApiResponse<unknown>;
       if (!res.ok || !json.ok) {
-        setFeedback({ type: "error", text: !json.ok ? json.error.message : "删除失败" });
+        setDeleteError(!json.ok ? json.error.message : "删除失败");
         return;
       }
       setPendingDelete(null);
+      setDeleteError(null);
       if (activeSlug === doc.slug) {
         applyStartCreate();
       }
@@ -329,7 +347,7 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
         setFeedback({ type: "ok", text: `已删除文档《${doc.title}》` });
       }
     } catch {
-      setFeedback({ type: "error", text: "网络异常，删除失败" });
+      setDeleteError("网络异常，删除失败，请重试");
     } finally {
       setDeletingSlug(null);
     }
@@ -376,7 +394,11 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
                     onClick={() => requestSelectDoc(doc.slug)}
                     className="flex-1 text-left"
                   >
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                    <div
+                      className={`flex flex-wrap items-center gap-1.5 text-[11px] ${
+                        selected ? "text-slate-600" : "text-slate-500"
+                      }`}
+                    >
                       <span className="font-mono font-semibold text-indigo-700">
                         {doc.team?.code}
                       </span>
@@ -402,7 +424,10 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
                     <button
                       type="button"
                       disabled={deletingSlug === doc.slug}
-                      onClick={() => setPendingDelete(doc)}
+                      onClick={() => {
+                        setDeleteError(null);
+                        setPendingDelete(doc);
+                      }}
                       aria-label={`删除文档：${doc.title}`}
                       className="rounded-md p-1.5 text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
                       title="删除文档"
@@ -621,7 +646,7 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
             ) : (
               <div className="min-h-[260px] rounded-lg border border-slate-200 bg-slate-50/50 p-5">
                 {contentMd.trim() ? (
-                  <MarkdownView content={contentMd} />
+                  <MarkdownView content={contentMd} shiftHeadings="always" />
                 ) : (
                   <p className="text-xs text-slate-500">暂无正文内容可预览</p>
                 )}
@@ -655,8 +680,12 @@ export function DocEditor({ currentUser, teams }: DocEditorProps) {
         confirmLabel="确认删除"
         tone="danger"
         loading={pendingDelete !== null && deletingSlug === pendingDelete.slug}
+        error={deleteError}
         onConfirm={confirmDeleteDoc}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => {
+          setPendingDelete(null);
+          setDeleteError(null);
+        }}
       />
 
       <ConfirmDialog
