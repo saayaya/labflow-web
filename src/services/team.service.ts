@@ -116,7 +116,8 @@ export async function updateTeam(
 }
 
 /**
- * 严格防误删：仅允许删除无关联成员、任务与文档的空课题组（外键底层同时由 onDelete: Restrict 兜底）。
+ * 事务原子化删除空课题组：单事务内完成存在性与关联统计检查并执行删除，消除 TOCTOU 竞态，
+ * 同时底层由 onDelete: Restrict 外键约束双重兜底。
  */
 export async function deleteTeam(id: number): Promise<{
   deleted: true;
@@ -125,32 +126,34 @@ export async function deleteTeam(id: number): Promise<{
   name: string;
 }> {
   await ensureSqlitePragmas();
-  const existing = await prisma.team.findUnique({
-    where: { id },
-    include: {
-      _count: {
-        select: { members: true, tasks: true, docs: true },
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.team.findUnique({
+      where: { id },
+      include: {
+        _count: {
+          select: { members: true, tasks: true, docs: true },
+        },
       },
-    },
+    });
+    if (!existing) {
+      throw new AppError(404, "NOT_FOUND", "课题组不存在");
+    }
+
+    const { members, tasks, docs } = existing._count;
+    if (members > 0 || tasks > 0 || docs > 0) {
+      throw new AppError(
+        409,
+        "CONFLICT",
+        `该课题组下仍有 ${members} 名成员、${tasks} 条任务、${docs} 篇文档，请先清理或迁移后再删除`
+      );
+    }
+
+    await tx.team.delete({ where: { id } });
+    return {
+      deleted: true as const,
+      id: existing.id,
+      code: existing.code,
+      name: existing.name,
+    };
   });
-  if (!existing) {
-    throw new AppError(404, "NOT_FOUND", "课题组不存在");
-  }
-
-  const { members, tasks, docs } = existing._count;
-  if (members > 0 || tasks > 0 || docs > 0) {
-    throw new AppError(
-      409,
-      "CONFLICT",
-      `该课题组下仍有 ${members} 名成员、${tasks} 条任务、${docs} 篇文档，请先清理或迁移后再删除`
-    );
-  }
-
-  await prisma.team.delete({ where: { id } });
-  return {
-    deleted: true,
-    id: existing.id,
-    code: existing.code,
-    name: existing.name,
-  };
 }

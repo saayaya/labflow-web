@@ -43,6 +43,11 @@ async function upsertTaskByTitleAndTeam(input: {
 }
 
 async function main() {
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_PROD_SEED !== "true") {
+    throw new Error(
+      "Refusing to seed demo credentials in production. Set ALLOW_PROD_SEED=true only if intentional."
+    );
+  }
   console.log("Seeding LabFlow database (idempotent)...");
 
   // 1. 课题组（承接讲义 3.7 dept 业务骨架）

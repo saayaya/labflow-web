@@ -9,6 +9,9 @@ export type ApiErrorCode =
   | "FORBIDDEN"
   | "NOT_FOUND"
   | "CONFLICT"
+  | "PAYLOAD_TOO_LARGE"
+  | "TOO_MANY_REQUESTS"
+  | "SERVICE_UNAVAILABLE"
   | "INTERNAL_ERROR";
 
 export interface ApiSuccess<T> {
@@ -17,6 +20,7 @@ export interface ApiSuccess<T> {
   meta?: {
     total?: number;
     limit?: number;
+    hasMore?: boolean;
   };
 }
 

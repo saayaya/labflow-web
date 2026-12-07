@@ -1,10 +1,17 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { BookOpen, Lock, Search, Tag } from "lucide-react";
 import { getServerCookieUser } from "@/lib/auth";
+import { parseOptionalSafeInt32 } from "@/lib/validators";
 import { listDocs, listVisibleTags } from "@/services/doc.service";
 import { listTeams } from "@/services/team.service";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "知识文档广场",
+  description: "支持按课题组、标签与关键词检索公开与组内 Markdown 技术文档。",
+};
 
 interface DocsPageProps {
   searchParams: Promise<{ q?: string; tag?: string; teamId?: string }>;
@@ -23,8 +30,7 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
   const sp = await searchParams;
   const q = typeof sp.q === "string" ? sp.q.trim() : "";
   const tag = typeof sp.tag === "string" ? sp.tag.trim() : "";
-  const teamId =
-    typeof sp.teamId === "string" && /^\d+$/.test(sp.teamId) ? Number(sp.teamId) : undefined;
+  const teamId = parseOptionalSafeInt32(sp.teamId);
 
   const [user, teams] = await Promise.all([getServerCookieUser(), listTeams()]);
   const [{ docs }, allTags] = await Promise.all([
@@ -52,12 +58,18 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
           </p>
         </div>
 
-        <form method="GET" action="/docs" className="flex flex-wrap items-center gap-2">
+        <form
+          key={`${teamId ?? ""}-${q}`}
+          method="GET"
+          action="/docs"
+          className="flex flex-wrap items-center gap-2"
+        >
           {/* 保留已选标签，避免提交搜索时冲掉 tag 过滤 */}
           {tag && <input type="hidden" name="tag" value={tag} />}
 
           <select
             name="teamId"
+            aria-label="按课题组筛选文档"
             defaultValue={teamId ? String(teamId) : ""}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"
           >
@@ -69,20 +81,21 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
             ))}
           </select>
 
-          <div className="relative">
+          <div className="relative w-full sm:w-52">
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
             <input
               type="text"
               name="q"
+              aria-label="搜索文档标题、正文或标签"
               defaultValue={q}
               placeholder="搜索标题、正文或标签..."
-              className="w-52 rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500"
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500"
             />
           </div>
 
           <button
             type="submit"
-            className="rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800"
+            className="rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
           >
             检索
           </button>
@@ -152,7 +165,7 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
                       组内私有
                     </span>
                   )}
-                  <span className="font-mono text-[11px] text-slate-400">#{doc.id}</span>
+                  <span className="font-mono text-[11px] text-slate-500">#{doc.id}</span>
                 </div>
 
                 <h2 className="mt-2.5 text-lg font-bold text-slate-900">
@@ -184,7 +197,9 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
                 <div className="flex items-center justify-between text-xs text-slate-500">
                   <span>
                     作者：{doc.author?.name ?? "未知"} · 更新于{" "}
-                    {new Date(doc.updatedAt).toLocaleDateString("zh-CN")}
+                    {new Date(doc.updatedAt).toLocaleDateString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                    })}
                   </span>
                   <Link
                     href={`/docs/${doc.slug}`}

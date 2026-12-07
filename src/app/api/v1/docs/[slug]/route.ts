@@ -11,7 +11,11 @@ interface RouteContext {
 
 export async function GET(req: Request, context: RouteContext) {
   try {
-    const authCtx = await getOptionalAuth(req, { enforceCsrf: false });
+    // 公开文档详情允许过期 Cookie 降级为访客视角（私有文档仍由 doc.service 返回 401，Bearer 仍严格 401）
+    const authCtx = await getOptionalAuth(req, {
+      enforceCsrf: false,
+      ignoreInvalidCookie: true,
+    });
     const { slug: rawSlug } = await context.params;
     const slug = slugSchema.parse(rawSlug);
     const doc = await getDocBySlug(authCtx?.user ?? null, slug);

@@ -2,13 +2,15 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 
 export const RESERVED_SLUGS = new Set(["new", "edit"]);
+export const MAX_PRISMA_INT32 = 2_147_483_647;
+export const MAX_SEARCH_QUERY_LENGTH = 100;
+export const MAX_TAG_LENGTH = 24;
 
 /**
- * 严格正整数校验器：
- * 允许合法安全正整数或纯数字字符串，彻底拒绝 boolean（规避 z.coerce.number() 将 true 转为 1 的漏洞）、
- * 空字符串、NaN、浮点数与负数。
+ * 严格正 32 位整数校验器（对齐 Prisma SQLite Int 上限）：
+ * 拒绝 boolean（防 z.coerce.number() 将 true 强转 1）、空串、NaN、浮点数、负数及 Int32 溢出。
  */
-export function strictPositiveIntSchema(message = "参数必须为正整数") {
+export function strictPositiveIntSchema(message = "参数必须为合法正整数") {
   return z.preprocess(
     (val) => {
       if (typeof val === "number") return val;
@@ -20,10 +22,26 @@ export function strictPositiveIntSchema(message = "参数必须为正整数") {
     z
       .number({ invalid_type_error: message, required_error: message })
       .int(message)
-      .positive(message)
-      .refine((n) => Number.isSafeInteger(n), message)
+      .min(1, message)
+      .max(MAX_PRISMA_INT32, message)
   );
 }
+
+/**
+ * 供 SSR 页面安全解析可选正 Int32 参数，非法或溢出值静默返回 undefined 避免 SSR 500。
+ */
+export function parseOptionalSafeInt32(raw: unknown): number | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < 1 || num > MAX_PRISMA_INT32) return undefined;
+  return num;
+}
+
+export const isoDatetimeSchema = z
+  .string()
+  .datetime({ offset: true, message: "时间参数必须为合法的 ISO-8601 字符串（含时区）" });
 
 export const slugSchema = z
   .string()
@@ -40,16 +58,26 @@ export const emailSchema = z
   .email("请输入合法的邮箱地址")
   .max(120, "邮箱长度不能超过 120 字符");
 
+const utf8PasswordByteGuard = (s: string) => Buffer.byteLength(s, "utf8") <= 72;
+
 export const registerSchema = z.object({
   email: emailSchema,
   name: z.string().trim().min(2, "姓名至少 2 个字符").max(40, "姓名最多 40 个字符"),
-  password: z.string().min(8, "密码至少 8 位").max(72, "密码最多 72 位"),
+  password: z
+    .string()
+    .min(8, "密码至少 8 位")
+    .max(72, "密码最多 72 个字符")
+    .refine(utf8PasswordByteGuard, "密码 UTF-8 编码不能超过 72 字节（防 bcrypt 截断）"),
   teamId: strictPositiveIntSchema("请选择有效的所属课题组"),
 });
 
 export const loginSchema = z.object({
   email: emailSchema,
-  password: z.string().min(1, "请输入密码").max(72, "密码长度异常"),
+  password: z
+    .string()
+    .min(1, "请输入密码")
+    .max(72, "密码长度异常")
+    .refine(utf8PasswordByteGuard, "密码长度异常"),
   includeToken: z.boolean().optional().default(false),
 });
 
@@ -76,13 +104,9 @@ export const taskCreateSchema = z.object({
   description: z.string().trim().max(2000, "任务描述最多 2000 个字符").optional().default(""),
   status: taskStatusEnum.optional().default("TODO"),
   priority: taskPriorityEnum.optional().default("MEDIUM"),
-  dueDate: z
-    .string()
-    .datetime({ offset: true, message: "截止日期必须为合法的 ISO-8601 时间字符串" })
-    .nullable()
-    .optional(),
-  teamId: strictPositiveIntSchema("teamId 必须为正整数").optional(),
-  assigneeId: strictPositiveIntSchema("assigneeId 必须为正整数").nullable().optional(),
+  dueDate: isoDatetimeSchema.nullable().optional(),
+  teamId: strictPositiveIntSchema("teamId 必须为合法正整数").optional(),
+  assigneeId: strictPositiveIntSchema("assigneeId 必须为合法正整数").nullable().optional(),
 });
 
 export const taskUpdateSchema = z
@@ -91,36 +115,38 @@ export const taskUpdateSchema = z
     description: z.string().trim().max(2000, "任务描述最多 2000 个字符").optional(),
     status: taskStatusEnum.optional(),
     priority: taskPriorityEnum.optional(),
-    dueDate: z
-      .string()
-      .datetime({ offset: true, message: "截止日期必须为合法的 ISO-8601 时间字符串" })
-      .nullable()
-      .optional(),
-    assigneeId: strictPositiveIntSchema("assigneeId 必须为正整数").nullable().optional(),
+    dueDate: isoDatetimeSchema.nullable().optional(),
+    assigneeId: strictPositiveIntSchema("assigneeId 必须为合法正整数").nullable().optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, "至少提供一个需要更新的字段");
+
+const tagsInputSchema = z.union([
+  z
+    .array(z.string().trim().min(1, "标签不能为空").max(MAX_TAG_LENGTH, `单个标签最多 ${MAX_TAG_LENGTH} 个字符`))
+    .max(10, "单篇文档最多设置 10 个标签"),
+  z.string().max(300, "标签总长度不能超过 300 字符"),
+]);
+
+const nonBlankMarkdownSchema = z
+  .string()
+  .min(1, "文档正文不能为空")
+  .max(50_000, "单篇文档正文上限为 50,000 字符")
+  .refine((s) => s.trim().length > 0, "文档正文不能仅包含空白字符");
 
 export const docCreateSchema = z.object({
   title: z.string().trim().min(2, "文档标题至少 2 个字符").max(120, "文档标题最多 120 个字符"),
   slug: slugSchema.optional(),
-  contentMd: z
-    .string()
-    .min(1, "文档正文不能为空")
-    .max(50_000, "单篇文档正文上限为 50,000 字符"),
-  tags: z.union([z.array(z.string()), z.string()]).optional().default([]),
+  contentMd: nonBlankMarkdownSchema,
+  tags: tagsInputSchema.optional().default([]),
   isPublic: z.boolean().optional().default(true),
-  teamId: strictPositiveIntSchema("teamId 必须为正整数").optional(),
+  teamId: strictPositiveIntSchema("teamId 必须为合法正整数").optional(),
 });
 
 export const docUpdateSchema = z
   .object({
     title: z.string().trim().min(2, "文档标题至少 2 个字符").max(120, "文档标题最多 120 个字符").optional(),
-    contentMd: z
-      .string()
-      .min(1, "文档正文不能为空")
-      .max(50_000, "单篇文档正文上限为 50,000 字符")
-      .optional(),
-    tags: z.union([z.array(z.string()), z.string()]).optional(),
+    contentMd: nonBlankMarkdownSchema.optional(),
+    tags: tagsInputSchema.optional(),
     isPublic: z.boolean().optional(),
   })
   .refine((obj) => Object.keys(obj).length > 0, "至少提供一个需要更新的字段");
@@ -134,7 +160,7 @@ export function normalizeWrapTags(input: string[] | string): string {
     new Set(
       rawList
         .map((t) => t.trim().replace(/[,，]/g, ""))
-        .filter((t) => t.length > 0 && t.length <= 24)
+        .filter((t) => t.length > 0 && t.length <= MAX_TAG_LENGTH)
     )
   ).slice(0, 10);
   return cleaned.length > 0 ? `,${cleaned.join(",")},` : "";
@@ -161,4 +187,20 @@ export function generateSafeAsciiSlug(title: string): string {
   const suffix = randomBytes(3).toString("hex");
   const prefix = base.length >= 2 && !RESERVED_SLUGS.has(base) ? base : "doc";
   return `${prefix}-${suffix}`;
+}
+
+/**
+ * 线性时间安全摘要生成（前置截断 + 非嵌套字符类），根除大文档 ReDoS 回溯风险。
+ */
+export function makeExcerpt(md: string, maxLen = 200): string {
+  const head = md.slice(0, maxLen * 8);
+  const plain = head
+    .replace(/```[\s\S]*?```/g, "[代码块]")
+    .replace(/`([^`\n]{1,120})`/g, "$1")
+    .replace(/!?\[([^\]\[\n]{0,200})\]\(([^)\n]{1,500})\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[>*_~|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > maxLen ? `${plain.slice(0, maxLen)}…` : plain;
 }

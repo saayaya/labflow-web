@@ -1,9 +1,10 @@
 ### LabFlow Web — RESTful API 契约与安全防线验证集
-### 适用工具：VS Code REST Client 插件 / JetBrains IDE 内置 HTTP Client
+### 说明：本文件变量引用语法（# @name + {{req.response.body.*}}）原生适配 VS Code REST Client 插件。
+### 若在 JetBrains IDE HTTP Client 中运行，可在登录/新建请求后改用 > {% client.global.set("...", response.body.data.token); %} 传递变量。
 
 @baseUrl = http://localhost:3000
 
-### 1. 健康探针（验证 SQLite 连通性与基础统计）
+### 1. 健康探针（验证 SQLite 连通性、基础统计与安全响应头）
 GET {{baseUrl}}/api/v1/health
 
 ### 2. 公开课题组列表（SSR 与 API 共用同一 Service，零 N+1）
@@ -19,6 +20,7 @@ GET {{baseUrl}}/api/v1/tasks
 GET {{baseUrl}}/api/v1/docs/comm-01-internal-meeting-memo
 
 ### 6. 安全校验：新用户注册 Mass Assignment 防提权（传入 role=ADMIN，后端强制创建 MEMBER）
+### 注：首次发送返回 201 Created；重复发送同邮箱将返回 409 CONFLICT（演示邮箱唯一性校验）
 POST {{baseUrl}}/api/v1/auth/register
 Content-Type: application/json
 
@@ -84,7 +86,11 @@ Content-Type: application/json
 GET {{baseUrl}}/api/v1/users?teamId=2
 Authorization: Bearer {{studentToken}}
 
-### 13. 任务完整闭环：新建 -> PATCH 编辑 -> DELETE 清理（含逾期查询）
+### 13. 安全校验：Int32 溢出 ID 参数 -> 期望 400 VALIDATION_ERROR（绝不崩溃 500）
+DELETE {{baseUrl}}/api/v1/tasks/3000000000
+Authorization: Bearer {{studentToken}}
+
+### 14. 任务完整闭环：逾期查询 -> 新建 -> PATCH 编辑 -> DELETE 清理
 GET {{baseUrl}}/api/v1/tasks?overdue=true
 Authorization: Bearer {{studentToken}}
 
@@ -116,15 +122,15 @@ Content-Type: application/json
 DELETE {{baseUrl}}/api/v1/tasks/{{tempTaskId}}
 Authorization: Bearer {{studentToken}}
 
-### 14. 获取同组脱敏成员列表（用于任务指派）
+### 15. 获取同组脱敏成员列表（用于任务指派）
 GET {{baseUrl}}/api/v1/users
 Authorization: Bearer {{studentToken}}
 
-### 15. 安全校验：管理员尝试删除非空课题组（COMM-01, id=1）-> 期望 409 CONFLICT (Restrict 防误删)
+### 16. 安全校验：管理员尝试删除非空课题组（COMM-01, id=1）-> 期望 409 CONFLICT (Restrict 防误删)
 DELETE {{baseUrl}}/api/v1/teams/1
 Authorization: Bearer {{adminToken}}
 
-### 16. 空课题组完整闭环：POST 新建 -> PUT 幂等更新 -> DELETE 安全删除（带审计回执）
+### 17. 空课题组完整闭环：POST 新建 -> PUT 幂等更新 -> DELETE 安全删除（带审计回执）
 # @name newTeam
 POST {{baseUrl}}/api/v1/teams
 Authorization: Bearer {{adminToken}}
@@ -155,7 +161,7 @@ Content-Type: application/json
 DELETE {{baseUrl}}/api/v1/teams/{{tempTeamId}}
 Authorization: Bearer {{adminToken}}
 
-### 17. 文档完整闭环：POST 自动 ASCII Slug + XSS/协议相对外链测试 -> PATCH 更新 -> GET -> DELETE
+### 18. 文档完整闭环：POST 自动 ASCII Slug + XSS/反斜杠绕过测试 -> PATCH 更新 -> GET -> DELETE
 # @name newDoc
 POST {{baseUrl}}/api/v1/docs
 Authorization: Bearer {{studentToken}}
@@ -165,7 +171,7 @@ Content-Type: application/json
   "title": "中文标题自动生成安全 Slug 测试",
   "tags": ["测试", "安全"],
   "isPublic": true,
-  "contentMd": "## 安全测试\n\n<script>alert('xss')</script>\n\n[危险协议](javascript:alert(1))\n\n[协议相对外链](//evil.com/phish)\n\n[合法外链](https://nextjs.org)"
+  "contentMd": "## 安全测试\n\n<script>alert('xss')</script>\n\n[危险协议](javascript:alert(1))\n\n[协议相对外链](//evil.com/phish)\n\n[反斜杠绕过](/\\evil.com/backslash)\n\n[合法外链](https://nextjs.org)"
 }
 
 ###

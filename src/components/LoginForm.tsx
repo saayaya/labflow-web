@@ -1,20 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { AlertCircle, KeyRound, Lock, Mail, User as UserIcon, Users } from "lucide-react";
+import { AlertCircle, KeyRound, Lock, Mail, RefreshCw, User as UserIcon, Users } from "lucide-react";
+import { sanitizeNextPath } from "@/lib/markdown-url";
 import type { ApiResponse, TeamDTO } from "@/types/api";
 
 const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-
-function sanitizeNextPath(raw: string | null): string {
-  if (!raw) return "/workspace";
-  // 严格防御 Open Redirect（拒绝 //evil.com 与外站协议）
-  if (raw.startsWith("/") && !raw.startsWith("//")) {
-    return raw;
-  }
-  return "/workspace";
-}
 
 export function LoginForm() {
   const searchParams = useSearchParams();
@@ -26,34 +18,73 @@ export function LoginForm() {
   const [name, setName] = useState("");
   const [teamId, setTeamId] = useState<string>("");
   const [teams, setTeams] = useState<TeamDTO[]>([]);
+  const [loadingTeams, setLoadingTeams] = useState(true);
+  const [teamsError, setTeamsError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const loadTeams = useCallback(async () => {
+    setLoadingTeams(true);
+    setTeamsError(null);
+    try {
+      const res = await fetch("/api/v1/teams");
+      const json = (await res.json()) as ApiResponse<TeamDTO[]>;
+      if (!res.ok || !json.ok) {
+        setTeamsError(!json.ok ? json.error.message : "暂时无法加载课题组列表");
+        return;
+      }
+      setTeams(json.data);
+      if (json.data.length > 0) {
+        setTeamId((prev) => prev || String(json.data[0].id));
+      }
+    } catch {
+      setTeamsError("网络异常，暂时无法加载课题组列表");
+    } finally {
+      setLoadingTeams(false);
+    }
+  }, []);
+
   useEffect(() => {
+    let active = true;
     fetch("/api/v1/teams")
-      .then((r) => r.json())
-      .then((res: ApiResponse<TeamDTO[]>) => {
-        if (res.ok && res.data.length > 0) {
-          setTeams(res.data);
-          setTeamId(String(res.data[0].id));
+      .then(async (res) => ({
+        ok: res.ok,
+        json: (await res.json()) as ApiResponse<TeamDTO[]>,
+      }))
+      .then(({ ok, json }) => {
+        if (!active) return;
+        if (!ok || !json.ok) {
+          setTeamsError(!json.ok ? json.error.message : "暂时无法加载课题组列表");
+          return;
+        }
+        setTeams(json.data);
+        if (json.data.length > 0) {
+          setTeamId((prev) => prev || String(json.data[0].id));
         }
       })
       .catch(() => {
-        // 忽略，注册时再提示
+        if (active) setTeamsError("网络异常，暂时无法加载课题组列表");
+      })
+      .finally(() => {
+        if (active) setLoadingTeams(false);
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
     setSubmitting(true);
+    let redirected = false;
 
     try {
       const endpoint = mode === "login" ? "/api/v1/auth/login" : "/api/v1/auth/register";
       const body =
         mode === "login"
           ? { email, password }
-          : { email, password, name, teamId: Number(teamId) };
+          : { email, password, name: name.trim(), teamId: Number(teamId) };
 
       const res = await fetch(endpoint, {
         method: "POST",
@@ -68,12 +99,15 @@ export function LoginForm() {
         return;
       }
 
-      // 强制完整刷新以同步导航栏 AuthNavStatus 与 SSR 工作台状态
+      // 强制完整刷新以同步导航栏 AuthNavStatus 与 SSR 工作台状态，同时保持按钮禁用防重复提交
+      redirected = true;
       window.location.href = nextPath;
     } catch {
       setErrorMsg("网络异常，无法连接服务器");
     } finally {
-      setSubmitting(false);
+      if (!redirected) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -99,9 +133,15 @@ export function LoginForm() {
         </div>
 
         {/* 模式切换 Tab */}
-        <div className="mb-6 grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-sm font-medium">
+        <div
+          role="tablist"
+          aria-label="登录与注册切换"
+          className="mb-6 grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-sm font-medium"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === "login"}
             onClick={() => {
               setMode("login");
               setErrorMsg(null);
@@ -116,6 +156,8 @@ export function LoginForm() {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === "register"}
             onClick={() => {
               setMode("register");
               setErrorMsg(null);
@@ -152,6 +194,7 @@ export function LoginForm() {
                   <input
                     id="name"
                     type="text"
+                    autoComplete="name"
                     required
                     minLength={2}
                     maxLength={40}
@@ -164,20 +207,37 @@ export function LoginForm() {
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium text-slate-700" htmlFor="teamId">
-                  所属课题组
-                </label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="block text-sm font-medium text-slate-700" htmlFor="teamId">
+                    所属课题组
+                  </label>
+                  {teamsError && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void loadTeams();
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      重试加载
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <Users className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
                   <select
                     id="teamId"
                     required
+                    disabled={loadingTeams || teams.length === 0}
                     value={teamId}
                     onChange={(e) => setTeamId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                    className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-50 disabled:text-slate-500"
                   >
-                    {teams.length === 0 ? (
-                      <option value="">暂无课题组，请先执行 prisma db seed</option>
+                    {loadingTeams ? (
+                      <option value="">正在加载课题组...</option>
+                    ) : teams.length === 0 ? (
+                      <option value="">暂无可选课题组，请联系管理员初始化</option>
                     ) : (
                       teams.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -187,6 +247,7 @@ export function LoginForm() {
                     )}
                   </select>
                 </div>
+                {teamsError && <p className="mt-1 text-xs text-rose-600">{teamsError}</p>}
               </div>
             </>
           )}
@@ -200,6 +261,7 @@ export function LoginForm() {
               <input
                 id="email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -218,8 +280,10 @@ export function LoginForm() {
               <input
                 id="password"
                 type="password"
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
                 required
                 minLength={mode === "register" ? 8 : 1}
+                maxLength={72}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={mode === "register" ? "至少 8 位字符" : "请输入密码"}
@@ -230,10 +294,16 @@ export function LoginForm() {
 
           <button
             type="submit"
-            disabled={submitting || (mode === "register" && teams.length === 0)}
+            disabled={submitting || (mode === "register" && (loadingTeams || teams.length === 0))}
             className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitting ? "提交中..." : mode === "login" ? "立即登录" : "创建账号并进入"}
+            {submitting
+              ? mode === "login"
+                ? "正在登录..."
+                : "正在创建账号..."
+              : mode === "login"
+                ? "立即登录"
+                : "创建账号并进入"}
           </button>
         </form>
       </div>

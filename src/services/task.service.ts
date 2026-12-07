@@ -47,12 +47,11 @@ export interface ListTasksFilter {
 export async function listTasks(
   user: SafeUserDTO,
   filter: ListTasksFilter
-): Promise<{ tasks: TaskDTO[]; limit: number }> {
+): Promise<{ tasks: TaskDTO[]; total: number; limit: number; hasMore: boolean }> {
   await ensureSqlitePragmas();
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), 100);
   const andConditions: Prisma.TaskWhereInput[] = [];
 
-  // 严格 RBAC 作用域隔离：MEMBER 仅能看本组或本人创建/被指派的任务
   if (user.role !== "ADMIN") {
     if (filter.teamId !== undefined && filter.teamId !== user.teamId) {
       throw new AppError(403, "FORBIDDEN", "普通成员无权查看其他课题组的任务");
@@ -64,36 +63,20 @@ export async function listTasks(
     andConditions.push({ teamId: filter.teamId });
   }
 
-  if (filter.status) {
-    andConditions.push({ status: filter.status });
-  }
-  if (filter.priority) {
-    andConditions.push({ priority: filter.priority });
-  }
+  if (filter.status) andConditions.push({ status: filter.status });
+  if (filter.priority) andConditions.push({ priority: filter.priority });
   if (filter.mine) {
-    andConditions.push({
-      OR: [{ creatorId: user.id }, { assigneeId: user.id }],
-    });
+    andConditions.push({ OR: [{ creatorId: user.id }, { assigneeId: user.id }] });
   }
-  if (filter.assigneeId !== undefined) {
-    andConditions.push({ assigneeId: filter.assigneeId });
-  }
+  if (filter.assigneeId !== undefined) andConditions.push({ assigneeId: filter.assigneeId });
   if (filter.overdue) {
-    andConditions.push({
-      status: { not: "DONE" },
-      dueDate: { lt: new Date() },
-    });
+    andConditions.push({ status: { not: "DONE" }, dueDate: { lt: new Date() } });
   }
   if (filter.dueBefore) {
-    andConditions.push({
-      status: { not: "DONE" },
-      dueDate: { lte: filter.dueBefore },
-    });
+    andConditions.push({ status: { not: "DONE" }, dueDate: { lte: filter.dueBefore } });
   }
   if (filter.updatedAfter) {
-    andConditions.push({
-      updatedAt: { gt: filter.updatedAfter },
-    });
+    andConditions.push({ updatedAt: { gt: filter.updatedAfter } });
   }
   if (filter.q && filter.q.trim()) {
     const keyword = filter.q.trim();
@@ -102,34 +85,57 @@ export async function listTasks(
     });
   }
 
-  // 修复 SQLite ORDER BY dueDate ASC 默认 NULLS FIRST 缺陷：
-  // 先查有截止时间的任务（按到期升序优先展示逾期与临期任务），若数量不足 limit 再补齐无截止时间任务（按更新时间倒序）。
   const baseWhere: Prisma.TaskWhereInput | undefined =
     andConditions.length > 0 ? { AND: andConditions } : undefined;
 
-  const datedRows = await prisma.task.findMany({
-    where: baseWhere ? { AND: [baseWhere, { dueDate: { not: null } }] } : { dueDate: { not: null } },
-    include: taskInclude,
-    orderBy: [{ dueDate: "asc" }, { updatedAt: "desc" }],
-    take: limit,
+  // 在同一只读事务快照内执行 count 与两段 NULLS LAST 查询，保证数据一致、无重复 ID 且返回真实 total
+  const { total, rows } = await prisma.$transaction(async (tx) => {
+    const totalCount = await tx.task.count({ where: baseWhere });
+    const datedRows = await tx.task.findMany({
+      where: baseWhere
+        ? { AND: [baseWhere, { dueDate: { not: null } }] }
+        : { dueDate: { not: null } },
+      include: taskInclude,
+      orderBy: [{ dueDate: "asc" }, { updatedAt: "desc" }],
+      take: limit,
+    });
+
+    const remaining = limit - datedRows.length;
+    const undatedRows =
+      remaining > 0 && !filter.overdue && !filter.dueBefore
+        ? await tx.task.findMany({
+            where: baseWhere ? { AND: [baseWhere, { dueDate: null }] } : { dueDate: null },
+            include: taskInclude,
+            orderBy: { updatedAt: "desc" },
+            take: remaining,
+          })
+        : [];
+
+    const seen = new Set<number>();
+    const merged: TaskWithRelations[] = [];
+    for (const item of [...datedRows, ...undatedRows]) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return { total: totalCount, rows: merged };
   });
 
-  const remaining = limit - datedRows.length;
-  const undatedRows =
-    remaining > 0 && !filter.overdue && !filter.dueBefore
-      ? await prisma.task.findMany({
-          where: baseWhere ? { AND: [baseWhere, { dueDate: null }] } : { dueDate: null },
-          include: taskInclude,
-          orderBy: { updatedAt: "desc" },
-          take: remaining,
-        })
-      : [];
-
-  return { tasks: [...datedRows, ...undatedRows].map(serializeTask), limit };
+  return {
+    tasks: rows.map(serializeTask),
+    total,
+    limit,
+    hasMore: total > rows.length,
+  };
 }
 
-async function assertValidAssigneeInTeam(assigneeId: number, teamId: number): Promise<void> {
-  const assignee = await prisma.user.findUnique({
+async function assertValidAssigneeInTeam(
+  tx: Prisma.TransactionClient,
+  assigneeId: number,
+  teamId: number
+): Promise<void> {
+  const assignee = await tx.user.findUnique({
     where: { id: assigneeId },
     select: { id: true, teamId: true },
   });
@@ -165,33 +171,35 @@ export async function createTask(
     targetTeamId = user.teamId;
   }
 
-  const teamExists = await prisma.team.findUnique({
-    where: { id: targetTeamId },
-    select: { id: true },
+  return prisma.$transaction(async (tx) => {
+    const teamExists = await tx.team.findUnique({
+      where: { id: targetTeamId },
+      select: { id: true },
+    });
+    if (!teamExists) {
+      throw new AppError(400, "VALIDATION_ERROR", "目标课题组不存在");
+    }
+
+    if (input.assigneeId !== undefined && input.assigneeId !== null) {
+      await assertValidAssigneeInTeam(tx, input.assigneeId, targetTeamId);
+    }
+
+    const created = await tx.task.create({
+      data: {
+        title: input.title,
+        description: input.description,
+        status: input.status,
+        priority: input.priority,
+        dueDate: input.dueDate ? new Date(input.dueDate) : null,
+        teamId: targetTeamId,
+        creatorId: user.id,
+        assigneeId: input.assigneeId ?? null,
+      },
+      include: taskInclude,
+    });
+
+    return serializeTask(created);
   });
-  if (!teamExists) {
-    throw new AppError(400, "VALIDATION_ERROR", "目标课题组不存在");
-  }
-
-  if (input.assigneeId !== undefined && input.assigneeId !== null) {
-    await assertValidAssigneeInTeam(input.assigneeId, targetTeamId);
-  }
-
-  const created = await prisma.task.create({
-    data: {
-      title: input.title,
-      description: input.description,
-      status: input.status,
-      priority: input.priority,
-      dueDate: input.dueDate ? new Date(input.dueDate) : null,
-      teamId: targetTeamId,
-      creatorId: user.id,
-      assigneeId: input.assigneeId ?? null,
-    },
-    include: taskInclude,
-  });
-
-  return serializeTask(created);
 }
 
 export async function updateTask(
@@ -208,45 +216,45 @@ export async function updateTask(
 ): Promise<TaskDTO> {
   await ensureSqlitePragmas();
 
-  const existing = await prisma.task.findUnique({
-    where: { id: taskId },
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.task.findUnique({ where: { id: taskId } });
+    if (!existing) {
+      throw new AppError(404, "NOT_FOUND", "任务不存在");
+    }
+
+    const canEdit =
+      user.role === "ADMIN" ||
+      existing.creatorId === user.id ||
+      existing.assigneeId === user.id;
+    if (!canEdit) {
+      throw new AppError(403, "FORBIDDEN", "仅任务创建者、被指派人或管理员可更新此任务");
+    }
+
+    if (input.assigneeId !== undefined && input.assigneeId !== null) {
+      await assertValidAssigneeInTeam(tx, input.assigneeId, existing.teamId);
+    }
+
+    const updated = await tx.task.update({
+      where: { id: taskId },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(input.dueDate !== undefined
+          ? { dueDate: input.dueDate ? new Date(input.dueDate) : null }
+          : {}),
+        ...(input.assigneeId !== undefined ? { assigneeId: input.assigneeId } : {}),
+      },
+      include: taskInclude,
+    });
+
+    return serializeTask(updated);
   });
-  if (!existing) {
-    throw new AppError(404, "NOT_FOUND", "任务不存在");
-  }
-
-  const canEdit =
-    user.role === "ADMIN" ||
-    existing.creatorId === user.id ||
-    existing.assigneeId === user.id;
-  if (!canEdit) {
-    throw new AppError(403, "FORBIDDEN", "仅任务创建者、被指派人或管理员可更新此任务");
-  }
-
-  if (input.assigneeId !== undefined && input.assigneeId !== null) {
-    await assertValidAssigneeInTeam(input.assigneeId, existing.teamId);
-  }
-
-  const updated = await prisma.task.update({
-    where: { id: taskId },
-    data: {
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.description !== undefined ? { description: input.description } : {}),
-      ...(input.status !== undefined ? { status: input.status } : {}),
-      ...(input.priority !== undefined ? { priority: input.priority } : {}),
-      ...(input.dueDate !== undefined
-        ? { dueDate: input.dueDate ? new Date(input.dueDate) : null }
-        : {}),
-      ...(input.assigneeId !== undefined ? { assigneeId: input.assigneeId } : {}),
-    },
-    include: taskInclude,
-  });
-
-  return serializeTask(updated);
 }
 
 /**
- * 严格权限：仅任务创建者或 ADMIN 可删除（被指派人无权擅自删除任务）；返回审计回执供作业 2 HITL 记录。
+ * 事务原子化删除任务：仅任务创建者或 ADMIN 可删除，返回审计回执供作业 2 HITL 记录。
  */
 export async function deleteTask(
   user: SafeUserDTO,
@@ -254,19 +262,21 @@ export async function deleteTask(
 ): Promise<{ deleted: true; id: number; title: string }> {
   await ensureSqlitePragmas();
 
-  const existing = await prisma.task.findUnique({
-    where: { id: taskId },
-    select: { id: true, title: true, creatorId: true },
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.task.findUnique({
+      where: { id: taskId },
+      select: { id: true, title: true, creatorId: true },
+    });
+    if (!existing) {
+      throw new AppError(404, "NOT_FOUND", "任务不存在");
+    }
+
+    const canDelete = user.role === "ADMIN" || existing.creatorId === user.id;
+    if (!canDelete) {
+      throw new AppError(403, "FORBIDDEN", "仅任务创建者或管理员可删除任务");
+    }
+
+    await tx.task.delete({ where: { id: taskId } });
+    return { deleted: true as const, id: existing.id, title: existing.title };
   });
-  if (!existing) {
-    throw new AppError(404, "NOT_FOUND", "任务不存在");
-  }
-
-  const canDelete = user.role === "ADMIN" || existing.creatorId === user.id;
-  if (!canDelete) {
-    throw new AppError(403, "FORBIDDEN", "仅任务创建者或管理员可删除任务");
-  }
-
-  await prisma.task.delete({ where: { id: taskId } });
-  return { deleted: true, id: existing.id, title: existing.title };
 }

@@ -1,24 +1,17 @@
 import {
-  AppError,
   handleApiError,
   okResponse,
+  parseBoundedTextParam,
   parseJsonBody,
   parsePositiveIntId,
+  parseStrictBoolParam,
+  parseStrictIsoDateParam,
 } from "@/lib/api-response";
 import { requireAuth } from "@/lib/auth";
 import { taskCreateSchema, taskPriorityEnum, taskStatusEnum } from "@/lib/validators";
 import { createTask, listTasks } from "@/services/task.service";
 
 export const dynamic = "force-dynamic";
-
-function parseIsoDateParam(raw: string | null, name: string): Date | undefined {
-  if (!raw) return undefined;
-  const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) {
-    throw new AppError(400, "VALIDATION_ERROR", `查询参数 ${name} 不是合法的 ISO-8601 时间`);
-  }
-  return d;
-}
 
 export async function GET(req: Request) {
   try {
@@ -31,20 +24,20 @@ export async function GET(req: Request) {
     const rawPriority = sp.get("priority");
     const rawLimit = sp.get("limit");
 
-    const { tasks, limit } = await listTasks(user, {
+    const { tasks, total, limit, hasMore } = await listTasks(user, {
       teamId: rawTeamId ? parsePositiveIntId(rawTeamId, "teamId") : undefined,
       assigneeId: rawAssigneeId ? parsePositiveIntId(rawAssigneeId, "assigneeId") : undefined,
       status: rawStatus ? taskStatusEnum.parse(rawStatus) : undefined,
       priority: rawPriority ? taskPriorityEnum.parse(rawPriority) : undefined,
-      mine: sp.get("mine") === "true",
-      overdue: sp.get("overdue") === "true",
-      dueBefore: parseIsoDateParam(sp.get("dueBefore"), "dueBefore"),
-      updatedAfter: parseIsoDateParam(sp.get("updatedAfter"), "updatedAfter"),
-      q: sp.get("q") ?? undefined,
+      mine: parseStrictBoolParam(sp.get("mine"), "mine"),
+      overdue: parseStrictBoolParam(sp.get("overdue"), "overdue"),
+      dueBefore: parseStrictIsoDateParam(sp.get("dueBefore"), "dueBefore"),
+      updatedAfter: parseStrictIsoDateParam(sp.get("updatedAfter"), "updatedAfter"),
+      q: parseBoundedTextParam(sp.get("q"), "q"),
       limit: rawLimit ? parsePositiveIntId(rawLimit, "limit") : undefined,
     });
 
-    return okResponse(tasks, { meta: { total: tasks.length, limit } });
+    return okResponse(tasks, { meta: { total, limit, hasMore } });
   } catch (err) {
     return handleApiError(err);
   }

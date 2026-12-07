@@ -2,14 +2,23 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
+import {
+  isoDatetimeSchema,
+  MAX_PRISMA_INT32,
+  MAX_SEARCH_QUERY_LENGTH,
+  MAX_TAG_LENGTH,
+} from "@/lib/validators";
 import type { ApiErrorCode } from "@/types/api";
+
+const MAX_JSON_BODY_BYTES = 256 * 1024; // 256KB 请求体上限，防御大载荷 OOM
 
 export class AppError extends Error {
   constructor(
     public readonly status: number,
     public readonly code: ApiErrorCode,
     message: string,
-    public readonly details?: unknown
+    public readonly details?: unknown,
+    public readonly extraHeaders?: Record<string, string>
   ) {
     super(message);
     this.name = "AppError";
@@ -18,7 +27,7 @@ export class AppError extends Error {
 
 export function okResponse<T>(
   data: T,
-  options?: { status?: number; meta?: { total?: number; limit?: number } }
+  options?: { status?: number; meta?: { total?: number; limit?: number; hasMore?: boolean } }
 ) {
   return NextResponse.json(
     {
@@ -26,7 +35,13 @@ export function okResponse<T>(
       data,
       ...(options?.meta ? { meta: options.meta } : {}),
     },
-    { status: options?.status ?? 200 }
+    {
+      status: options?.status ?? 200,
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+        Vary: "Cookie, Authorization",
+      },
+    }
   );
 }
 
@@ -34,7 +49,8 @@ export function errorResponse(
   status: number,
   code: ApiErrorCode,
   message: string,
-  details?: unknown
+  details?: unknown,
+  extraHeaders?: Record<string, string>
 ) {
   return NextResponse.json(
     {
@@ -45,7 +61,13 @@ export function errorResponse(
         ...(details !== undefined ? { details } : {}),
       },
     },
-    { status }
+    {
+      status,
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+        ...extraHeaders,
+      },
+    }
   );
 }
 
@@ -54,19 +76,72 @@ export function parsePositiveIntId(raw: string, fieldName = "id"): number {
     throw new AppError(400, "VALIDATION_ERROR", `无效的 ${fieldName} 参数，必须为正整数`);
   }
   const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new AppError(400, "VALIDATION_ERROR", `无效的 ${fieldName} 参数，超出安全整数范围`);
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_PRISMA_INT32) {
+    throw new AppError(400, "VALIDATION_ERROR", `无效的 ${fieldName} 参数，超出 32 位正整数范围`);
   }
   return value;
 }
 
+export function parseStrictIsoDateParam(raw: string | null, name: string): Date | undefined {
+  if (raw === null || raw === "") return undefined;
+  const parsed = isoDatetimeSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new AppError(
+      400,
+      "VALIDATION_ERROR",
+      `查询参数 ${name} 必须为合法的 ISO-8601 时间（含时区，如 2026-12-01T00:00:00Z）`
+    );
+  }
+  return new Date(parsed.data);
+}
+
+export function parseStrictBoolParam(raw: string | null, name: string): boolean {
+  if (raw === null || raw === "") return false;
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  throw new AppError(400, "VALIDATION_ERROR", `查询参数 ${name} 仅允许 true 或 false`);
+}
+
+export function parseBoundedTextParam(
+  raw: string | null,
+  name: string,
+  maxLen = MAX_SEARCH_QUERY_LENGTH
+): string | undefined {
+  if (raw === null) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > maxLen) {
+    throw new AppError(400, "VALIDATION_ERROR", `查询参数 ${name} 长度不能超过 ${maxLen} 个字符`);
+  }
+  return trimmed;
+}
+
+export function parseTagParam(raw: string | null): string | undefined {
+  return parseBoundedTextParam(raw, "tag", MAX_TAG_LENGTH);
+}
+
 export async function parseJsonBody<T>(req: Request): Promise<T> {
-  const contentType = req.headers.get("content-type") ?? "";
-  if (!contentType.toLowerCase().startsWith("application/json")) {
+  const rawContentType = req.headers.get("content-type") ?? "";
+  const mediaType = rawContentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mediaType !== "application/json") {
     throw new AppError(400, "VALIDATION_ERROR", "请求头 Content-Type 必须为 application/json");
   }
+
+  const contentLengthHeader = req.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredBytes = Number(contentLengthHeader);
+    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_JSON_BODY_BYTES) {
+      throw new AppError(413, "PAYLOAD_TOO_LARGE", "请求体过大，单次提交上限为 256KB");
+    }
+  }
+
+  const text = await req.text();
+  if (Buffer.byteLength(text, "utf8") > MAX_JSON_BODY_BYTES) {
+    throw new AppError(413, "PAYLOAD_TOO_LARGE", "请求体过大，单次提交上限为 256KB");
+  }
+
   try {
-    return (await req.json()) as T;
+    return JSON.parse(text) as T;
   } catch {
     throw new AppError(400, "VALIDATION_ERROR", "请求体不是合法的 JSON 格式");
   }
@@ -74,7 +149,7 @@ export async function parseJsonBody<T>(req: Request): Promise<T> {
 
 export function handleApiError(err: unknown) {
   if (err instanceof AppError) {
-    return errorResponse(err.status, err.code, err.message, err.details);
+    return errorResponse(err.status, err.code, err.message, err.details, err.extraHeaders);
   }
 
   if (err instanceof ZodError) {
@@ -85,6 +160,11 @@ export function handleApiError(err: unknown) {
       firstIssue?.message ?? "请求参数校验失败",
       err.issues.map((i) => ({ path: i.path.join("."), message: i.message }))
     );
+  }
+
+  if (err instanceof Prisma.PrismaClientValidationError) {
+    console.warn("[PRISMA_VALIDATION_ERROR]", err.message);
+    return errorResponse(400, "VALIDATION_ERROR", "请求数据格式不合法，已拒绝写入");
   }
 
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
@@ -100,6 +180,9 @@ export function handleApiError(err: unknown) {
         "CONFLICT",
         "存在关联数据约束（外键指向的资源不存在，或该资源下仍有关联任务/文档/成员不可直接删除）"
       );
+    }
+    if (err.code === "P2028" || err.code === "P2034") {
+      return errorResponse(503, "SERVICE_UNAVAILABLE", "数据库繁忙，请稍后重试");
     }
   }
 

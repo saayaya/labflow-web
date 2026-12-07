@@ -2,7 +2,12 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/api-response";
-import { generateSafeAsciiSlug, normalizeWrapTags, unwrapTags } from "@/lib/validators";
+import {
+  generateSafeAsciiSlug,
+  makeExcerpt,
+  normalizeWrapTags,
+  unwrapTags,
+} from "@/lib/validators";
 import type { DocDetailDTO, DocSummaryDTO, SafeUserDTO } from "@/types/api";
 
 const docInclude = {
@@ -11,19 +16,6 @@ const docInclude = {
 } satisfies Prisma.KnowledgeDocInclude;
 
 type DocWithRelations = Prisma.KnowledgeDocGetPayload<{ include: typeof docInclude }>;
-
-function makeExcerpt(md: string, maxLen = 200): string {
-  const plain = md
-    .replace(/```[\s\S]*?```/g, "[代码块]")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/[>*_~|]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return plain.length > maxLen ? `${plain.slice(0, maxLen)}…` : plain;
-}
 
 function serializeSummary(d: DocWithRelations): DocSummaryDTO {
   return {
@@ -75,9 +67,6 @@ export interface ListDocsFilter {
   limit?: number;
 }
 
-/**
- * 提取当前用户可见文档池的全部标签（供 /docs 页保持稳定标签栏，选中单标签后不丢失其他标签）。
- */
 export async function listVisibleTags(user: SafeUserDTO | null): Promise<string[]> {
   await ensureSqlitePragmas();
   const rows = await prisma.knowledgeDoc.findMany({
@@ -92,17 +81,14 @@ export async function listVisibleTags(user: SafeUserDTO | null): Promise<string[
 export async function listDocs(
   user: SafeUserDTO | null,
   filter: ListDocsFilter
-): Promise<{ docs: DocSummaryDTO[]; limit: number }> {
+): Promise<{ docs: DocSummaryDTO[]; total: number; limit: number; hasMore: boolean }> {
   await ensureSqlitePragmas();
   const limit = Math.min(Math.max(filter.limit ?? 20, 1), 100);
   const andConditions: Prisma.KnowledgeDocWhereInput[] = [];
 
   const visibility = buildVisibilityWhere(user);
   if (visibility) andConditions.push(visibility);
-
-  if (filter.teamId !== undefined) {
-    andConditions.push({ teamId: filter.teamId });
-  }
+  if (filter.teamId !== undefined) andConditions.push({ teamId: filter.teamId });
 
   if (filter.tag && filter.tag.trim()) {
     const cleanTag = filter.tag.trim().replace(/[,，]/g, "");
@@ -126,14 +112,25 @@ export async function listDocs(
     andConditions.push({ updatedAt: { gt: filter.updatedAfter } });
   }
 
-  const rows = await prisma.knowledgeDoc.findMany({
-    where: andConditions.length > 0 ? { AND: andConditions } : undefined,
-    include: docInclude,
-    orderBy: { updatedAt: "desc" },
-    take: limit,
-  });
+  const where: Prisma.KnowledgeDocWhereInput | undefined =
+    andConditions.length > 0 ? { AND: andConditions } : undefined;
 
-  return { docs: rows.map(serializeSummary), limit };
+  const [total, rows] = await prisma.$transaction([
+    prisma.knowledgeDoc.count({ where }),
+    prisma.knowledgeDoc.findMany({
+      where,
+      include: docInclude,
+      orderBy: { updatedAt: "desc" },
+      take: limit,
+    }),
+  ]);
+
+  return {
+    docs: rows.map(serializeSummary),
+    total,
+    limit,
+    hasMore: total > rows.length,
+  };
 }
 
 export async function getDocBySlug(
@@ -187,33 +184,34 @@ export async function createDoc(
     targetTeamId = user.teamId;
   }
 
-  const teamExists = await prisma.team.findUnique({
-    where: { id: targetTeamId },
-    select: { id: true },
-  });
-  if (!teamExists) {
-    throw new AppError(400, "VALIDATION_ERROR", "目标课题组不存在");
-  }
-
   const wrappedTags = normalizeWrapTags(input.tags);
   const maxAttempts = input.slug ? 1 : 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const finalSlug = input.slug ?? generateSafeAsciiSlug(input.title);
     try {
-      const created = await prisma.knowledgeDoc.create({
-        data: {
-          slug: finalSlug,
-          title: input.title,
-          contentMd: input.contentMd,
-          tags: wrappedTags,
-          isPublic: input.isPublic,
-          teamId: targetTeamId,
-          authorId: user.id,
-        },
-        include: docInclude,
+      return await prisma.$transaction(async (tx) => {
+        const teamExists = await tx.team.findUnique({
+          where: { id: targetTeamId },
+          select: { id: true },
+        });
+        if (!teamExists) {
+          throw new AppError(400, "VALIDATION_ERROR", "目标课题组不存在");
+        }
+        const created = await tx.knowledgeDoc.create({
+          data: {
+            slug: finalSlug,
+            title: input.title,
+            contentMd: input.contentMd,
+            tags: wrappedTags,
+            isPublic: input.isPublic,
+            teamId: targetTeamId,
+            authorId: user.id,
+          },
+          include: docInclude,
+        });
+        return serializeDetail(created);
       });
-      return serializeDetail(created);
     } catch (err) {
       const isSlugCollision =
         err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
@@ -228,7 +226,7 @@ export async function createDoc(
 }
 
 /**
- * 冻结 slug 不可变性（保证作业 2 LLM Wiki 引用链接永不 404），仅作者或 ADMIN 可更新。
+ * 事务原子化更新文档并冻结 slug 不可变性（保证作业 2 LLM Wiki 引用链接永不 404）。
  */
 export async function updateDoc(
   user: SafeUserDTO,
@@ -241,28 +239,30 @@ export async function updateDoc(
   }
 ): Promise<DocDetailDTO> {
   await ensureSqlitePragmas();
-  const existing = await prisma.knowledgeDoc.findUnique({ where: { slug } });
-  if (!existing) {
-    throw new AppError(404, "NOT_FOUND", "文档不存在");
-  }
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.knowledgeDoc.findUnique({ where: { slug } });
+    if (!existing) {
+      throw new AppError(404, "NOT_FOUND", "文档不存在");
+    }
 
-  const canEdit = user.role === "ADMIN" || existing.authorId === user.id;
-  if (!canEdit) {
-    throw new AppError(403, "FORBIDDEN", "仅文档作者或管理员可编辑此文档");
-  }
+    const canEdit = user.role === "ADMIN" || existing.authorId === user.id;
+    if (!canEdit) {
+      throw new AppError(403, "FORBIDDEN", "仅文档作者或管理员可编辑此文档");
+    }
 
-  const updated = await prisma.knowledgeDoc.update({
-    where: { id: existing.id },
-    data: {
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.contentMd !== undefined ? { contentMd: input.contentMd } : {}),
-      ...(input.tags !== undefined ? { tags: normalizeWrapTags(input.tags) } : {}),
-      ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
-    },
-    include: docInclude,
+    const updated = await tx.knowledgeDoc.update({
+      where: { id: existing.id },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.contentMd !== undefined ? { contentMd: input.contentMd } : {}),
+        ...(input.tags !== undefined ? { tags: normalizeWrapTags(input.tags) } : {}),
+        ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
+      },
+      include: docInclude,
+    });
+
+    return serializeDetail(updated);
   });
-
-  return serializeDetail(updated);
 }
 
 export async function deleteDoc(
@@ -270,24 +270,26 @@ export async function deleteDoc(
   slug: string
 ): Promise<{ deleted: true; id: number; slug: string; title: string }> {
   await ensureSqlitePragmas();
-  const existing = await prisma.knowledgeDoc.findUnique({
-    where: { slug },
-    select: { id: true, slug: true, title: true, authorId: true },
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.knowledgeDoc.findUnique({
+      where: { slug },
+      select: { id: true, slug: true, title: true, authorId: true },
+    });
+    if (!existing) {
+      throw new AppError(404, "NOT_FOUND", "文档不存在");
+    }
+
+    const canDelete = user.role === "ADMIN" || existing.authorId === user.id;
+    if (!canDelete) {
+      throw new AppError(403, "FORBIDDEN", "仅文档作者或管理员可删除此文档");
+    }
+
+    await tx.knowledgeDoc.delete({ where: { id: existing.id } });
+    return {
+      deleted: true as const,
+      id: existing.id,
+      slug: existing.slug,
+      title: existing.title,
+    };
   });
-  if (!existing) {
-    throw new AppError(404, "NOT_FOUND", "文档不存在");
-  }
-
-  const canDelete = user.role === "ADMIN" || existing.authorId === user.id;
-  if (!canDelete) {
-    throw new AppError(403, "FORBIDDEN", "仅文档作者或管理员可删除此文档");
-  }
-
-  await prisma.knowledgeDoc.delete({ where: { id: existing.id } });
-  return {
-    deleted: true,
-    id: existing.id,
-    slug: existing.slug,
-    title: existing.title,
-  };
 }
