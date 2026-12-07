@@ -2,13 +2,17 @@
   "name": "labflow-web",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
     "test": "tsx --test scripts/unit.test.ts",
-    "test:e2e": "node scripts/verify-e2e.mjs",
+    "test:e2e": "node --env-file-if-exists=.env scripts/verify-e2e.mjs",
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
@@ -36,6 +40,8 @@
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.0",
     "prisma": "6.19.3",
     "tailwindcss": "^4.0.0",
     "tsx": "^4.19.2",
