@@ -2,7 +2,7 @@
 ### 说明：本文件变量引用语法（# @name + {{req.response.body.*}}）原生适配 VS Code REST Client 插件。
 ### 若在 JetBrains IDE HTTP Client 中运行，可在登录/新建请求后改用 > {% client.global.set("...", response.body.data.token); %} 传递变量。
 
-@baseUrl = http://localhost:3000
+@baseUrl = http://127.0.0.1:3000
 
 ### 1. 健康探针（验证 SQLite 连通性、基础统计与安全响应头）
 GET {{baseUrl}}/api/v1/health
@@ -19,20 +19,7 @@ GET {{baseUrl}}/api/v1/tasks
 ### 5. 安全校验：未登录直访私有文档 -> 期望 401 UNAUTHORIZED
 GET {{baseUrl}}/api/v1/docs/comm-01-internal-meeting-memo
 
-### 6. 安全校验：新用户注册 Mass Assignment 防提权（传入 role=ADMIN，后端强制创建 MEMBER）
-### 注：首次发送返回 201 Created；重复发送同邮箱将返回 409 CONFLICT（演示邮箱唯一性校验）
-POST {{baseUrl}}/api/v1/auth/register
-Content-Type: application/json
-
-{
-  "email": "demo-reg-test@shu.edu.cn",
-  "name": "测试新同学",
-  "password": "DemoUser123!",
-  "teamId": 1,
-  "role": "ADMIN"
-}
-
-### 7. 管理员登录（显式 includeToken: true，供 API/作业2 Agent 获取 Bearer JWT）
+### 6. 管理员登录（显式 includeToken: true，供 API/作业2 Agent 获取 Bearer JWT）
 # @name adminLogin
 POST {{baseUrl}}/api/v1/auth/login
 Content-Type: application/json
@@ -45,6 +32,30 @@ Content-Type: application/json
 
 ###
 @adminToken = {{adminLogin.response.body.data.token}}
+
+### 7. 为指定课题组及邮箱签发一次性邀请码（仅管理员，补发会替换该组上一份邀请）
+# @name invite
+POST {{baseUrl}}/api/v1/teams/1/invitations
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "email": "demo-reg-test@shu.edu.cn"
+}
+
+### 7a. 安全校验：新用户注册 Mass Assignment 防提权（传入 role=ADMIN，后端强制创建 MEMBER）
+### 注：首次发送返回 201 Created；重复发送同邮箱将返回 409 CONFLICT（演示邮箱唯一性校验）
+POST {{baseUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "demo-reg-test@shu.edu.cn",
+  "name": "测试新同学",
+  "password": "DemoUser123!",
+  "teamId": 1,
+  "invitationCode": "{{invite.response.body.data.invitationCode}}",
+  "role": "ADMIN"
+}
 
 ### 8. 普通成员登录（COMM-01 组）
 # @name studentLogin
@@ -118,8 +129,23 @@ Content-Type: application/json
   "priority": "HIGH"
 }
 
-###
+### 通过 ID 读取任务，保留 updatedAt 供删除时校验
+# @name taskDetail
+GET {{baseUrl}}/api/v1/tasks/{{tempTaskId}}
+Authorization: Bearer {{studentToken}}
+
+### 若任务已变化，服务端返回 409
 DELETE {{baseUrl}}/api/v1/tasks/{{tempTaskId}}
+Authorization: Bearer {{studentToken}}
+X-Expected-Updated-At: {{taskDetail.response.body.data.updatedAt}}
+
+### 分页读取。任务、文档、成员和课题组均返回 total/limit/hasMore/nextCursor
+# @name pageOne
+GET {{baseUrl}}/api/v1/tasks?limit=1
+Authorization: Bearer {{studentToken}}
+
+### 仅在 hasMore=true 时沿用相同筛选条件继续请求
+GET {{baseUrl}}/api/v1/tasks?limit=1&cursor={{pageOne.response.body.meta.nextCursor}}
 Authorization: Bearer {{studentToken}}
 
 ### 15. 获取同组脱敏成员列表（用于任务指派）

@@ -1,4 +1,5 @@
 import "server-only";
+import { afterUpdate, pageMeta, readCursor } from "@/lib/pagination";
 import type { Prisma } from "@prisma/client";
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/api-response";
@@ -42,12 +43,13 @@ export interface ListTasksFilter {
   updatedAfter?: Date;
   q?: string;
   limit?: number;
+  cursor?: ReturnType<typeof readCursor>;
 }
 
 export async function listTasks(
   user: SafeUserDTO,
   filter: ListTasksFilter
-): Promise<{ tasks: TaskDTO[]; total: number; limit: number; hasMore: boolean }> {
+) {
   await ensureSqlitePragmas();
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), 100);
   const andConditions: Prisma.TaskWhereInput[] = [];
@@ -92,46 +94,46 @@ export async function listTasks(
   const baseWhere: Prisma.TaskWhereInput | undefined =
     andConditions.length > 0 ? { AND: andConditions } : undefined;
 
-  // 在同一只读事务快照内执行 count 与两段 NULLS LAST 查询，保证数据一致、无重复 ID 且返回真实 total
-  const { total, rows } = await prisma.$transaction(async (tx) => {
-    const totalCount = await tx.task.count({ where: baseWhere });
-    const datedRows = await tx.task.findMany({
-      where: baseWhere
-        ? { AND: [baseWhere, { dueDate: { not: null } }] }
-        : { dueDate: { not: null } },
+  const { cursor } = filter;
+  let boundary: Prisma.TaskWhereInput | undefined;
+  if (cursor) {
+    boundary = cursor.dueDate
+      ? { OR: [
+          { dueDate: { gt: cursor.dueDate } },
+          { dueDate: cursor.dueDate, ...afterUpdate(cursor) },
+          { dueDate: null },
+        ] }
+      : { dueDate: null, ...afterUpdate(cursor) };
+  }
+  const [total, rows] = await prisma.$transaction([
+    prisma.task.count({ where: baseWhere }),
+    prisma.task.findMany({
+      where: boundary ? { AND: [...andConditions, boundary] } : baseWhere,
       include: taskInclude,
-      orderBy: [{ dueDate: "asc" }, { updatedAt: "desc" }],
-      take: limit,
-    });
-
-    const remaining = limit - datedRows.length;
-    const undatedRows =
-      remaining > 0 && !filter.overdue && !filter.dueBefore
-        ? await tx.task.findMany({
-            where: baseWhere ? { AND: [baseWhere, { dueDate: null }] } : { dueDate: null },
-            include: taskInclude,
-            orderBy: { updatedAt: "desc" },
-            take: remaining,
-          })
-        : [];
-
-    const seen = new Set<number>();
-    const merged: TaskWithRelations[] = [];
-    for (const item of [...datedRows, ...undatedRows]) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        merged.push(item);
-      }
-    }
-    return { total: totalCount, rows: merged };
-  });
-
+      orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }, { id: "asc" }],
+      take: limit + 1,
+    }),
+  ]);
+  const last = rows[limit - 1];
   return {
-    tasks: rows.map(serializeTask),
-    total,
-    limit,
-    hasMore: total > rows.length,
+    tasks: rows.slice(0, limit).map(serializeTask),
+    ...pageMeta(total, limit, rows.length > limit
+      ? { resource: "tasks", id: last.id, updatedAt: last.updatedAt, dueDate: last.dueDate }
+      : null),
   };
+}
+
+export async function getTask(user: SafeUserDTO, id: number): Promise<TaskDTO> {
+  await ensureSqlitePragmas();
+  const task = await prisma.task.findUnique({ where: { id }, include: taskInclude });
+  if (!task) throw new AppError(404, "NOT_FOUND", "任务不存在");
+  if (
+    user.role !== "ADMIN" && task.teamId !== user.teamId &&
+    task.assigneeId !== user.id && task.creatorId !== user.id
+  ) {
+    throw new AppError(403, "FORBIDDEN", "无权读取此任务");
+  }
+  return serializeTask(task);
 }
 
 async function assertValidAssigneeInTeam(
@@ -241,6 +243,8 @@ export async function updateTask(
     const updated = await tx.task.update({
       where: { id: taskId },
       data: {
+        // 即便两次更新落在同一毫秒，审批版本也必须向前推进。
+        updatedAt: new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1)),
         ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
@@ -262,14 +266,15 @@ export async function updateTask(
  */
 export async function deleteTask(
   user: SafeUserDTO,
-  taskId: number
+  taskId: number,
+  expectedUpdatedAt?: Date
 ): Promise<{ deleted: true; id: number; title: string }> {
   await ensureSqlitePragmas();
 
   return prisma.$transaction(async (tx) => {
     const existing = await tx.task.findUnique({
       where: { id: taskId },
-      select: { id: true, title: true, creatorId: true },
+      select: { id: true, title: true, creatorId: true, updatedAt: true },
     });
     if (!existing) {
       throw new AppError(404, "NOT_FOUND", "任务不存在");
@@ -280,7 +285,10 @@ export async function deleteTask(
       throw new AppError(403, "FORBIDDEN", "仅任务创建者或管理员可删除任务");
     }
 
-    await tx.task.delete({ where: { id: taskId } });
+    if (expectedUpdatedAt && existing.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+      throw new AppError(409, "CONFLICT", "审批后任务已发生变化，请重新核对");
+    }
+    await tx.task.delete({ where: { id: taskId, updatedAt: expectedUpdatedAt } });
     return { deleted: true as const, id: existing.id, title: existing.title };
   });
 }

@@ -1,3 +1,4 @@
+import { parseListLimit, readCursor } from "@/lib/pagination";
 import {
   handleApiError,
   okResponse,
@@ -23,17 +24,17 @@ export async function GET(req: Request) {
     const sp = new URL(req.url).searchParams;
 
     const rawTeamId = sp.get("teamId");
-    const rawLimit = sp.get("limit");
 
-    const { docs, total, limit, hasMore } = await listDocs(authCtx?.user ?? null, {
+    const { docs, ...meta } = await listDocs(authCtx?.user ?? null, {
       q: parseBoundedTextParam(sp.get("q"), "q"),
       tag: parseTagParam(sp.get("tag")),
       teamId: rawTeamId ? parsePositiveIntId(rawTeamId, "teamId") : undefined,
       updatedAfter: parseStrictIsoDateParam(sp.get("updatedAfter"), "updatedAfter"),
-      limit: rawLimit ? parsePositiveIntId(rawLimit, "limit") : undefined,
+      cursor: readCursor("docs", sp.get("cursor")),
+      limit: parseListLimit(sp, 20, 100),
     });
 
-    return okResponse(docs, { meta: { total, limit, hasMore } });
+    return okResponse(docs, { meta });
   } catch (err) {
     return handleApiError(err);
   }

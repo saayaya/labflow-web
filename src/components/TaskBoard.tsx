@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchList } from "@/lib/fetch-list";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -96,14 +98,10 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
     setErrorMsg(null);
 
     try {
-      const res = await fetch(currentUrl, {
-        credentials: "same-origin",
-        signal: controller.signal,
-      });
-      const json = (await res.json()) as ApiResponse<TaskDTO[]>;
+      const json = await fetchList<TaskDTO>(currentUrl, controller.signal);
       if (controller.signal.aborted || abortRef.current !== controller) return;
-      if (!res.ok || !json.ok) {
-        setErrorMsg(!json.ok ? json.error.message : "加载任务失败");
+      if (!json.ok) {
+        setErrorMsg(json.error.message);
         return;
       }
       setTasks(json.data);
@@ -126,10 +124,9 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
   const loadMembers = useCallback(async () => {
     setMembersError(null);
     try {
-      const res = await fetch("/api/v1/users", { credentials: "same-origin" });
-      const json = (await res.json()) as ApiResponse<SafeUserDTO[]>;
-      if (!res.ok || !json.ok) {
-        setMembersError(!json.ok ? json.error.message : "成员列表加载失败，负责人下拉项可能不完整");
+      const json = await fetchList<SafeUserDTO>("/api/v1/users");
+      if (!json.ok) {
+        setMembersError(json.error.message);
         return;
       }
       setMembers(json.data);
@@ -143,18 +140,11 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    fetch(currentUrl, {
-      credentials: "same-origin",
-      signal: controller.signal,
-    })
-      .then(async (res) => ({
-        ok: res.ok,
-        json: (await res.json()) as ApiResponse<TaskDTO[]>,
-      }))
-      .then(({ ok, json }) => {
+    fetchList<TaskDTO>(currentUrl, controller.signal)
+      .then((json) => {
         if (controller.signal.aborted || abortRef.current !== controller) return;
-        if (!ok || !json.ok) {
-          setErrorMsg(!json.ok ? json.error.message : "加载任务失败");
+        if (!json.ok) {
+          setErrorMsg(json.error.message);
           setCompletedUrl(currentUrl);
           return;
         }
@@ -189,17 +179,11 @@ export function TaskBoard({ currentUser, teams }: TaskBoardProps) {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/v1/users", { credentials: "same-origin" })
-      .then(async (res) => ({
-        ok: res.ok,
-        json: (await res.json()) as ApiResponse<SafeUserDTO[]>,
-      }))
-      .then(({ ok, json }) => {
+    fetchList<SafeUserDTO>("/api/v1/users")
+      .then((json) => {
         if (!active) return;
-        if (!ok || !json.ok) {
-          setMembersError(
-            !json.ok ? json.error.message : "成员列表加载失败，负责人下拉项可能不完整"
-          );
+        if (!json.ok) {
+          setMembersError(json.error.message);
           return;
         }
         setMembers(json.data);

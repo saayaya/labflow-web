@@ -41,7 +41,8 @@ export function parseOptionalSafeInt32(raw: unknown): number | undefined {
 
 export const isoDatetimeSchema = z
   .string()
-  .datetime({ offset: true, message: "时间参数必须为合法的 ISO-8601 字符串（含时区）" });
+  .datetime({ offset: true, message: "时间参数必须为合法的 ISO-8601 字符串（含时区）" })
+  .refine((value) => Number.isFinite(Date.parse(value)), "时间或时区偏移量无效");
 
 export const slugSchema = z
   .string()
@@ -50,6 +51,12 @@ export const slugSchema = z
   .max(80, "文档标识长度须为 3-80 个字符")
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "文档标识仅允许小写字母、数字与连字符（如 nextjs-guide）")
   .refine((v) => !RESERVED_SLUGS.has(v), "该文档标识为系统保留词，请换一个");
+
+// 旧标识仅用于解析历史链接。创建路径仍严格使用 slugSchema。
+export const docLookupSchema = z.union([
+  slugSchema,
+  z.string().regex(/^[a-z0-9-]{47}--[a-f0-9]{6}$/),
+]);
 
 export const emailSchema = z
   .string()
@@ -61,6 +68,7 @@ export const emailSchema = z
 const utf8PasswordByteGuard = (s: string) => Buffer.byteLength(s, "utf8") <= 72;
 
 export const registerSchema = z.object({
+  invitationCode: z.string().trim().regex(/^[a-f0-9]{48}$/, "请输入管理员签发的 48 位邀请码"),
   email: emailSchema,
   name: z.string().trim().min(2, "姓名至少 2 个字符").max(40, "姓名最多 40 个字符"),
   password: z
@@ -183,10 +191,11 @@ export function generateSafeAsciiSlug(title: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+    .slice(0, 48)
+    .replace(/-+$/, "");
   const suffix = randomBytes(3).toString("hex");
   const prefix = base.length >= 2 && !RESERVED_SLUGS.has(base) ? base : "doc";
-  return `${prefix}-${suffix}`;
+  return slugSchema.parse(`${prefix}-${suffix}`);
 }
 
 /**

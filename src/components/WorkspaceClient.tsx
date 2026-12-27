@@ -1,5 +1,8 @@
 "use client";
 
+import { navigateTabs } from "@/components/tab-navigation";
+import { fetchList } from "@/lib/fetch-list";
+
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { BookOpen, FolderKanban, Users } from "lucide-react";
@@ -7,7 +10,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DocEditor } from "@/components/DocEditor";
 import { TaskBoard } from "@/components/TaskBoard";
 import { TeamManager } from "@/components/TeamManager";
-import type { ApiResponse, SafeUserDTO, TeamDTO } from "@/types/api";
+import type { SafeUserDTO, TeamDTO } from "@/types/api";
 
 interface WorkspaceClientProps {
   currentUser: SafeUserDTO;
@@ -31,6 +34,7 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
   const [teams, setTeams] = useState<TeamDTO[]>([]);
   const [loadingTeams, setLoadingTeams] = useState(true);
   const [teamsError, setTeamsError] = useState<string | null>(null);
+  const [docWriting, setDocWriting] = useState(false);
   const [docDirty, setDocDirty] = useState(false);
   const [pendingTab, setPendingTab] = useState<WorkspaceTab | null>(null);
 
@@ -38,10 +42,9 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
     setLoadingTeams(true);
     setTeamsError(null);
     try {
-      const res = await fetch("/api/v1/teams", { credentials: "same-origin" });
-      const json = (await res.json()) as ApiResponse<TeamDTO[]>;
-      if (!res.ok || !json.ok) {
-        setTeamsError(!json.ok ? json.error.message : "加载课题组列表失败");
+      const json = await fetchList<TeamDTO>("/api/v1/teams");
+      if (!json.ok) {
+        setTeamsError(json.error.message);
         return;
       }
       setTeams(json.data);
@@ -54,15 +57,11 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/v1/teams", { credentials: "same-origin" })
-      .then(async (res) => ({
-        ok: res.ok,
-        json: (await res.json()) as ApiResponse<TeamDTO[]>,
-      }))
-      .then(({ ok, json }) => {
+    fetchList<TeamDTO>("/api/v1/teams")
+      .then((json) => {
         if (!active) return;
-        if (!ok || !json.ok) {
-          setTeamsError(!json.ok ? json.error.message : "加载课题组列表失败");
+        if (!json.ok) {
+          setTeamsError(json.error.message);
           return;
         }
         setTeams(json.data);
@@ -90,7 +89,7 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
   }
 
   function handleSelectTab(nextTab: WorkspaceTab) {
-    if (nextTab === activeTab) return;
+    if (docWriting || nextTab === activeTab) return;
     if (activeTab === "docs" && docDirty) {
       setPendingTab(nextTab);
       return;
@@ -102,7 +101,7 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
     const target = pendingTab;
     setPendingTab(null);
     setDocDirty(false);
-    if (target) {
+    if (target && !docWriting) {
       navigateTab(target);
     }
   }
@@ -135,13 +134,16 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
         {/* 切换标签（与 URL ?tab= 同步，刷新后可保留位置，窄屏不折行） */}
         <div
           role="tablist"
+          onKeyDown={navigateTabs}
           aria-label="工作台功能切换"
           className="grid w-full grid-cols-3 rounded-lg bg-slate-100 p-1 text-xs font-medium sm:inline-flex sm:w-auto sm:text-sm"
         >
           <button
             id="ws-tab-tasks"
+            disabled={docWriting}
             type="button"
             role="tab"
+            tabIndex={activeTab === "tasks" ? 0 : -1}
             aria-selected={activeTab === "tasks"}
             aria-controls="ws-panel-tasks"
             onClick={() => handleSelectTab("tasks")}
@@ -156,8 +158,10 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
           </button>
           <button
             id="ws-tab-teams"
+            disabled={docWriting}
             type="button"
             role="tab"
+            tabIndex={activeTab === "teams" ? 0 : -1}
             aria-selected={activeTab === "teams"}
             aria-controls="ws-panel-teams"
             onClick={() => handleSelectTab("teams")}
@@ -174,6 +178,7 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
             id="ws-tab-docs"
             type="button"
             role="tab"
+            tabIndex={activeTab === "docs" ? 0 : -1}
             aria-selected={activeTab === "docs"}
             aria-controls="ws-panel-docs"
             onClick={() => handleSelectTab("docs")}
@@ -207,26 +212,31 @@ function WorkspaceInner({ currentUser }: WorkspaceClientProps) {
         </div>
       )}
 
-      {activeTab === "tasks" && (
-        <div id="ws-panel-tasks" role="tabpanel" aria-labelledby="ws-tab-tasks">
+      <div id="ws-panel-tasks" role="tabpanel" aria-labelledby="ws-tab-tasks" hidden={activeTab !== "tasks"}>
+        {activeTab === "tasks" && (
           <TaskBoard currentUser={currentUser} teams={teams} />
-        </div>
-      )}
-      {activeTab === "teams" && (
-        <div id="ws-panel-teams" role="tabpanel" aria-labelledby="ws-tab-teams">
+        )}
+      </div>
+      <div id="ws-panel-teams" role="tabpanel" aria-labelledby="ws-tab-teams" hidden={activeTab !== "teams"}>
+        {activeTab === "teams" && (
           <TeamManager
             currentUser={currentUser}
             teams={teams}
             loadingTeams={loadingTeams}
             onTeamsChange={loadTeams}
           />
-        </div>
-      )}
-      {activeTab === "docs" && (
-        <div id="ws-panel-docs" role="tabpanel" aria-labelledby="ws-tab-docs">
-          <DocEditor currentUser={currentUser} teams={teams} onDirtyChange={setDocDirty} />
-        </div>
-      )}
+        )}
+      </div>
+      <div id="ws-panel-docs" role="tabpanel" aria-labelledby="ws-tab-docs" hidden={activeTab !== "docs"}>
+        {activeTab === "docs" && (
+          <DocEditor
+            currentUser={currentUser}
+            teams={teams}
+            onDirtyChange={setDocDirty}
+            onWritingChange={setDocWriting}
+          />
+        )}
+      </div>
 
       <ConfirmDialog
         open={pendingTab !== null}

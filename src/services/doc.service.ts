@@ -1,9 +1,11 @@
 import "server-only";
+import { afterUpdate, pageMeta, readCursor } from "@/lib/pagination";
 import { Prisma } from "@prisma/client";
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/api-response";
 import {
   generateSafeAsciiSlug,
+  slugSchema,
   makeExcerpt,
   normalizeWrapTags,
   unwrapTags,
@@ -65,6 +67,7 @@ export interface ListDocsFilter {
   teamId?: number;
   updatedAfter?: Date;
   limit?: number;
+  cursor?: ReturnType<typeof readCursor>;
 }
 
 export async function listVisibleTags(user: SafeUserDTO | null): Promise<string[]> {
@@ -73,15 +76,14 @@ export async function listVisibleTags(user: SafeUserDTO | null): Promise<string[
     where: buildVisibilityWhere(user),
     select: { tags: true },
     orderBy: { updatedAt: "desc" },
-    take: 200,
   });
-  return Array.from(new Set(rows.flatMap((r) => unwrapTags(r.tags)))).slice(0, 20);
+  return Array.from(new Set(rows.flatMap((r) => unwrapTags(r.tags))));
 }
 
 export async function listDocs(
   user: SafeUserDTO | null,
   filter: ListDocsFilter
-): Promise<{ docs: DocSummaryDTO[]; total: number; limit: number; hasMore: boolean }> {
+) {
   await ensureSqlitePragmas();
   const limit = Math.min(Math.max(filter.limit ?? 20, 1), 100);
   const andConditions: Prisma.KnowledgeDocWhereInput[] = [];
@@ -118,18 +120,18 @@ export async function listDocs(
   const [total, rows] = await prisma.$transaction([
     prisma.knowledgeDoc.count({ where }),
     prisma.knowledgeDoc.findMany({
-      where,
+      where: filter.cursor ? { AND: [...andConditions, afterUpdate(filter.cursor)] } : where,
       include: docInclude,
-      orderBy: { updatedAt: "desc" },
-      take: limit,
+      orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+      take: limit + 1,
     }),
   ]);
-
+  const last = rows[limit - 1];
   return {
-    docs: rows.map(serializeSummary),
-    total,
-    limit,
-    hasMore: total > rows.length,
+    docs: rows.slice(0, limit).map(serializeSummary),
+    ...pageMeta(total, limit, rows.length > limit
+      ? { resource: "docs", id: last.id, updatedAt: last.updatedAt }
+      : null),
   };
 }
 
@@ -139,7 +141,7 @@ export async function getDocBySlug(
 ): Promise<DocDetailDTO> {
   await ensureSqlitePragmas();
   const doc = await prisma.knowledgeDoc.findUnique({
-    where: { slug },
+    where: slug.includes("--") ? { legacySlug: slug } : { slug },
     include: docInclude,
   });
 
@@ -188,7 +190,7 @@ export async function createDoc(
   const maxAttempts = input.slug ? 1 : 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const finalSlug = input.slug ?? generateSafeAsciiSlug(input.title);
+    const finalSlug = slugSchema.parse(input.slug ?? generateSafeAsciiSlug(input.title));
     try {
       return await prisma.$transaction(async (tx) => {
         const teamExists = await tx.team.findUnique({
@@ -240,7 +242,7 @@ export async function updateDoc(
 ): Promise<DocDetailDTO> {
   await ensureSqlitePragmas();
   return prisma.$transaction(async (tx) => {
-    const existing = await tx.knowledgeDoc.findUnique({ where: { slug } });
+    const existing = await tx.knowledgeDoc.findUnique({ where: slug.includes("--") ? { legacySlug: slug } : { slug } });
     if (!existing) {
       throw new AppError(404, "NOT_FOUND", "文档不存在");
     }
@@ -272,7 +274,7 @@ export async function deleteDoc(
   await ensureSqlitePragmas();
   return prisma.$transaction(async (tx) => {
     const existing = await tx.knowledgeDoc.findUnique({
-      where: { slug },
+      where: slug.includes("--") ? { legacySlug: slug } : { slug },
       select: { id: true, slug: true, title: true, authorId: true },
     });
     if (!existing) {

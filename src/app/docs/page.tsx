@@ -8,7 +8,8 @@ import {
   parseOptionalSafeInt32,
 } from "@/lib/validators";
 import { listDocs, listVisibleTags } from "@/services/doc.service";
-import { listTeams } from "@/services/team.service";
+import { readCursor } from "@/lib/pagination";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -18,11 +19,12 @@ export const metadata: Metadata = {
 };
 
 interface DocsPageProps {
-  searchParams: Promise<{ q?: string; tag?: string; teamId?: string }>;
+  searchParams: Promise<{ q?: string; tag?: string; teamId?: string; cursor?: string }>;
 }
 
-function buildDocsHref(params: { q?: string; tag?: string; teamId?: number }): string {
+function buildDocsHref(params: { q?: string; tag?: string; teamId?: number; cursor?: string }): string {
   const sp = new URLSearchParams();
+  if (params.cursor) sp.set("cursor", params.cursor);
   if (params.teamId) sp.set("teamId", String(params.teamId));
   if (params.q) sp.set("q", params.q);
   if (params.tag) sp.set("tag", params.tag);
@@ -36,13 +38,18 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
   const tag = typeof sp.tag === "string" ? sp.tag.trim().slice(0, MAX_TAG_LENGTH) : "";
   const teamId = parseOptionalSafeInt32(sp.teamId);
 
-  const [user, teams] = await Promise.all([getServerCookieUser(), listTeams()]);
-  const [{ docs }, allTags] = await Promise.all([
+  const [user, teams] = await Promise.all([
+    getServerCookieUser(),
+    prisma.team.findMany({ select: { id: true, code: true, name: true }, orderBy: { id: "asc" } }),
+  ]);
+  const cursor = readCursor("docs", sp.cursor, true);
+  const [{ docs, nextCursor }, allTags] = await Promise.all([
     listDocs(user, {
       q: q || undefined,
       tag: tag || undefined,
       teamId,
       limit: 50,
+      cursor,
     }),
     listVisibleTags(user),
   ]);
@@ -218,6 +225,12 @@ export default async function DocsPage({ searchParams }: DocsPageProps) {
             </article>
           ))}
         </div>
+      )}
+      {(cursor || nextCursor) && (
+        <nav aria-label="文档分页" className="flex justify-end gap-6 text-sm font-semibold text-indigo-700">
+          {cursor && <Link href={buildDocsHref({ q, tag, teamId })}>回到首页</Link>}
+          {nextCursor && <Link href={buildDocsHref({ q, tag, teamId, cursor: nextCursor })}>下一页 →</Link>}
+        </nav>
       )}
     </div>
   );

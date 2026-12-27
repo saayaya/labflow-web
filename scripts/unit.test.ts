@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   docCreateSchema,
+  isoDatetimeSchema,
   generateSafeAsciiSlug,
   loginSchema,
   makeExcerpt,
@@ -57,6 +58,9 @@ test("taskCreateSchema rejects boolean assigneeId coercion and timezone-less due
     taskCreateSchema.safeParse({ title: "测试任务", assigneeId: true }).success,
     false
   );
+  for (const offset of ["+99:00", "+08:90", "-24:00"]) {
+    assert.equal(isoDatetimeSchema.safeParse("2026-12-07T10:00:00" + offset).success, false);
+  }
   assert.equal(
     taskCreateSchema.safeParse({ title: "测试任务", dueDate: "2026-12-07T10:00:00" }).success,
     false
@@ -76,6 +80,7 @@ test("registerSchema & loginSchema enforce UTF-8 72-byte bcrypt limit", () => {
   const tooLongUtf8 = "密".repeat(25);
   assert.equal(
     registerSchema.safeParse({
+      invitationCode: "a".repeat(48),
       email: "u@shu.edu.cn",
       name: "测试员",
       password: okUtf8,
@@ -85,6 +90,7 @@ test("registerSchema & loginSchema enforce UTF-8 72-byte bcrypt limit", () => {
   );
   assert.equal(
     registerSchema.safeParse({
+      invitationCode: "a".repeat(48),
       email: "u@shu.edu.cn",
       name: "测试员",
       password: tooLongUtf8,
@@ -309,4 +315,20 @@ test("resolveRequestProtocol & resolveAllowedCsrfOrigins resist Next.js X-Forwar
     APP_ORIGIN: "https://labflow.shu.edu.cn",
   });
   assert.deepEqual(Array.from(prodOrigins), ["https://labflow.shu.edu.cn"]);
+});
+
+test("Generated slugs stay valid on either side of the 48 character boundary", () => {
+  for (const length of [46, 47, 48, 49]) {
+    const slug = generateSafeAsciiSlug("a".repeat(length) + " 中🚀文 B");
+    assert.equal(slug.includes("--"), false);
+    assert.equal(slugSchema.parse(slug), slug);
+  }
+});
+
+test("Registration requires a well-formed invitation", () => {
+  const base = { email: "test@example.org", name: "测试", password: "Strong123", teamId: 1 };
+  assert.equal(registerSchema.safeParse(base).success, false);
+  for (const invitationCode of [null, true, "", "g".repeat(48), "a".repeat(47), "a".repeat(49)]) {
+    assert.equal(registerSchema.safeParse({ ...base, invitationCode }).success, false);
+  }
 });

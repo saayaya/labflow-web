@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { MapPin, Pencil, Plus, Save, ShieldAlert, Trash2, X } from "lucide-react";
+import { TeamInvitation } from "@/components/TeamInvitation";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { ApiResponse, SafeUserDTO, TeamDTO } from "@/types/api";
 
@@ -113,6 +114,7 @@ export function TeamManager({
 
   return (
     <div className="space-y-5">
+      {isAdmin && <TeamInvitation teams={teams} />}
       {!isAdmin && (
         <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />

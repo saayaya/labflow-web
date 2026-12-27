@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BookOpen, FolderKanban, MapPin, Search, Users } from "lucide-react";
 import { MAX_SEARCH_QUERY_LENGTH } from "@/lib/validators";
+import { readCursor } from "@/lib/pagination";
 import { listTeams } from "@/services/team.service";
 
 // 必须显式声明 force-dynamic，避免 Next.js 16 在 next build 时把课题组列表冻结成静态快照
@@ -13,13 +14,15 @@ export const metadata: Metadata = {
 };
 
 interface TeamsPageProps {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; cursor?: string }>;
 }
 
 export default async function TeamsPage({ searchParams }: TeamsPageProps) {
-  const { q } = await searchParams;
+  const { q, cursor: raw } = await searchParams;
   const keyword = typeof q === "string" ? q.trim().slice(0, MAX_SEARCH_QUERY_LENGTH) : "";
-  const teams = await listTeams(keyword || undefined);
+  const cursor = readCursor("teams", raw, true);
+  const { teams, nextCursor } = await listTeams(keyword || undefined, cursor?.id, 50);
+  const href = `/teams?q=${encodeURIComponent(keyword)}`;
 
   return (
     <div className="space-y-6">
@@ -117,6 +120,12 @@ export default async function TeamsPage({ searchParams }: TeamsPageProps) {
             </article>
           ))}
         </div>
+      )}
+      {(cursor || nextCursor) && (
+        <nav aria-label="课题组分页" className="flex justify-end gap-6 text-sm font-semibold text-indigo-700">
+          {cursor && <Link href={href}>回到首页</Link>}
+          {nextCursor && <Link href={`${href}&cursor=${nextCursor}`}>下一页 →</Link>}
+        </nav>
       )}
     </div>
   );

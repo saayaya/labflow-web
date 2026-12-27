@@ -54,6 +54,20 @@ export function TaskEditModal({ task, members, onSaved, onClose }: TaskEditModal
       return;
     }
 
+    // 未改动的本地分钟输入不能抹去服务器的秒、毫秒或时区偏移。
+    const assignee = assigneeId ? Number(assigneeId) : null;
+    const changes = {
+      ...(trimmedTitle !== task.title && { title: trimmedTitle }),
+      ...(description.trim() !== task.description && { description: description.trim() }),
+      ...(status !== task.status && { status }),
+      ...(priority !== task.priority && { priority }),
+      ...(dueDate !== toLocalDatetimeInput(task.dueDate) && { dueDate: parsedDue.value }),
+      ...(assignee !== task.assigneeId && { assigneeId: assignee }),
+    };
+    if (Object.keys(changes).length === 0) {
+      onClose();
+      return;
+    }
     setSaving(true);
     setEditError(null);
     try {
@@ -61,14 +75,7 @@ export function TaskEditModal({ task, members, onSaved, onClose }: TaskEditModal
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({
-          title: trimmedTitle,
-          description: description.trim(),
-          status,
-          priority,
-          dueDate: parsedDue.value,
-          assigneeId: assigneeId ? Number(assigneeId) : null,
-        }),
+        body: JSON.stringify(changes),
       });
       const json = (await res.json()) as ApiResponse<TaskDTO>;
       if (!res.ok || !json.ok) {

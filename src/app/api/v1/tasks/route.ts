@@ -1,3 +1,4 @@
+import { parseListLimit, readCursor } from "@/lib/pagination";
 import {
   handleApiError,
   okResponse,
@@ -22,9 +23,8 @@ export async function GET(req: Request) {
     const rawAssigneeId = sp.get("assigneeId");
     const rawStatus = sp.get("status");
     const rawPriority = sp.get("priority");
-    const rawLimit = sp.get("limit");
 
-    const { tasks, total, limit, hasMore } = await listTasks(user, {
+    const { tasks, ...meta } = await listTasks(user, {
       teamId: rawTeamId ? parsePositiveIntId(rawTeamId, "teamId") : undefined,
       assigneeId: rawAssigneeId ? parsePositiveIntId(rawAssigneeId, "assigneeId") : undefined,
       status: rawStatus ? taskStatusEnum.parse(rawStatus) : undefined,
@@ -34,10 +34,11 @@ export async function GET(req: Request) {
       dueBefore: parseStrictIsoDateParam(sp.get("dueBefore"), "dueBefore"),
       updatedAfter: parseStrictIsoDateParam(sp.get("updatedAfter"), "updatedAfter"),
       q: parseBoundedTextParam(sp.get("q"), "q"),
-      limit: rawLimit ? parsePositiveIntId(rawLimit, "limit") : undefined,
+      cursor: readCursor("tasks", sp.get("cursor")),
+      limit: parseListLimit(sp, 50, 100),
     });
 
-    return okResponse(tasks, { meta: { total, limit, hasMore } });
+    return okResponse(tasks, { meta });
   } catch (err) {
     return handleApiError(err);
   }

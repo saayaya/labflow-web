@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, Calendar, Lock, ShieldAlert, User as UserIcon } from "lucide-react";
 import { AppError } from "@/lib/api-response";
 import { getServerCookieUser } from "@/lib/auth";
-import { makeExcerpt, slugSchema } from "@/lib/validators";
+import { makeExcerpt, docLookupSchema } from "@/lib/validators";
 import { getDocBySlug } from "@/services/doc.service";
 import { MarkdownView } from "@/components/MarkdownView";
 import type { DocDetailDTO } from "@/types/api";
@@ -25,7 +25,7 @@ type DocLoadResult =
  * 请求级 React.cache() 去重：generateMetadata 与页面渲染共享同一次鉴权与 SQLite 查询。
  */
 const loadDocForRequest = cache(async (rawSlug: string): Promise<DocLoadResult> => {
-  const parsedSlug = slugSchema.safeParse(rawSlug);
+  const parsedSlug = docLookupSchema.safeParse(rawSlug);
   if (!parsedSlug.success) {
     return { kind: "not_found" };
   }

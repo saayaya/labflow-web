@@ -21,6 +21,7 @@ export interface ApiSuccess<T> {
     total?: number;
     limit?: number;
     hasMore?: boolean;
+    nextCursor?: string | null;
   };
 }
 

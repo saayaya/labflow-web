@@ -1,21 +1,28 @@
+import type { Root, RootContent } from "mdast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { safeUrlTransform } from "@/lib/markdown-url";
 
 interface MarkdownViewProps {
   content: string;
-  /**
-   * 标题降级策略：
-   * - "auto"（默认）：仅当正文含一级标题（# ）时统一下移一级，避免正文从 ## 起步时出现 h1->h3 跳级；
-   * - "always"：无条件统一下移一级（适用于工作台预览区，外层已有 <h2>）；
-   * - "never"：保持原级（仍将正文 # 降为 h2 以确保单页唯一 <h1>）。
-   */
+  /** 工作台预览区已有 h2，文档详情页已有 h1。 */
   shiftHeadings?: "auto" | "always" | "never";
 }
 
-function markdownContainsH1(md: string): boolean {
-  const withoutFences = md.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, "");
-  return /^#[ \t]+\S/m.test(withoutFences);
+// 在 GFM 解析后修复真实标题节点，代码块、转义文本和表格内容不参与计算。
+function normalizeHeadings({ base }: { base: number }) {
+  return (root: Root) => {
+    const stack: number[] = [];
+    function walk(node: Root | RootContent) {
+      if (node.type === "heading") {
+        while (stack.length && stack[stack.length - 1] >= node.depth) stack.pop();
+        stack.push(node.depth);
+        node.depth = Math.min(6, base + stack.length) as typeof node.depth;
+      }
+      if ("children" in node) node.children.forEach(walk);
+    }
+    walk(root);
+  };
 }
 
 /**
@@ -26,39 +33,13 @@ function markdownContainsH1(md: string): boolean {
  * - 显式剥离 HAST node 属性避免污染 DOM，宽表格自动套横滑容器避免移动端溢出。
  */
 export function MarkdownView({ content, shiftHeadings = "auto" }: MarkdownViewProps) {
-  const shouldShift =
-    shiftHeadings === "always" || (shiftHeadings === "auto" && markdownContainsH1(content));
-
+  const base = shiftHeadings === "always" ? 2 : 1;
   return (
     <div className="md-prose">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, [normalizeHeadings, { base }]]}
         urlTransform={safeUrlTransform}
         components={{
-          h1: ({ node, children, ...props }) => {
-            void node;
-            return <h2 {...props}>{children}</h2>;
-          },
-          h2: ({ node, children, ...props }) => {
-            void node;
-            return shouldShift ? <h3 {...props}>{children}</h3> : <h2 {...props}>{children}</h2>;
-          },
-          h3: ({ node, children, ...props }) => {
-            void node;
-            return shouldShift ? <h4 {...props}>{children}</h4> : <h3 {...props}>{children}</h3>;
-          },
-          h4: ({ node, children, ...props }) => {
-            void node;
-            return shouldShift ? <h5 {...props}>{children}</h5> : <h4 {...props}>{children}</h4>;
-          },
-          h5: ({ node, children, ...props }) => {
-            void node;
-            return shouldShift ? <h6 {...props}>{children}</h6> : <h5 {...props}>{children}</h5>;
-          },
-          h6: ({ node, children, ...props }) => {
-            void node;
-            return <h6 {...props}>{children}</h6>;
-          },
           table: ({ node, children, ...props }) => {
             void node;
             return (

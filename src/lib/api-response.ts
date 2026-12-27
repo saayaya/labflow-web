@@ -13,7 +13,7 @@ import {
   MAX_SEARCH_QUERY_LENGTH,
   MAX_TAG_LENGTH,
 } from "@/lib/validators";
-import type { ApiErrorCode } from "@/types/api";
+import type { ApiErrorCode, ApiSuccess } from "@/types/api";
 
 const MAX_JSON_BODY_BYTES = 256 * 1024; // 256KB 流式字节上限，防御 chunked 大载荷 OOM
 
@@ -32,7 +32,7 @@ export class AppError extends Error {
 
 export function okResponse<T>(
   data: T,
-  options?: { status?: number; meta?: { total?: number; limit?: number; hasMore?: boolean } }
+  options?: { status?: number; meta?: ApiSuccess<T>["meta"] }
 ) {
   return NextResponse.json(
     {

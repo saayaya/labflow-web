@@ -8,15 +8,16 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node --env-file-if-exists=.env scripts/serve.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "tsx --test scripts/unit.test.ts",
-    "test:e2e": "node --env-file-if-exists=.env scripts/verify-e2e.mjs",
+    "test:e2e": "node scripts/verify-e2e.mjs",
     "postinstall": "prisma generate",
-    "db:migrate": "prisma migrate dev",
+    "db:migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
     "db:seed": "prisma db seed",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "test:browser": "node scripts/verify-e2e.mjs --browser"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -42,6 +43,7 @@
     "@types/react-dom": "^19.0.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.5.0",
+    "playwright": "1.66.1",
     "prisma": "6.19.3",
     "tailwindcss": "^4.0.0",
     "tsx": "^4.19.2",

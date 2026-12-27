@@ -68,3 +68,9 @@
   3. **流式 256KB 限体与 `TRUST_PROXY=false` 深度隔离（`src/lib/security-core.ts`、`api-response.ts`、`auth.ts`）**：将无 `Content-Length` 的分块请求由 `req.text()` 升级为 `ReadableStream` 逐块计字节超限即 `cancel()` 返 `413`；排查 Next.js 16 源码确认 `req.url` 会无条件受 `X-Forwarded-Proto` 影响，改为直连模式不信 `req.url.protocol` 且非本机 `APP_ORIGIN` 独占 CSRF 白名单；强化生产 `JWT_SECRET` 字符熵与弱词检测；抽离无 `server-only` 依赖的 `security-core.ts` 纳入单元测试。
   4. **模态框焦点稳定、删除内联报错与 WCAG 2.1 AA 合规（`useModalDialog.ts`、`ConfirmDialog.tsx`、`ToastBanner.tsx`、`TaskBoard.tsx`、`MarkdownView.tsx`）**：抽离共享 `useModalDialog` Hook 通过 ref 解耦回调与加载态，彻底消除 `ToastBanner` 消失或提交时弹窗焦点回跳及加载期焦点逃逸；为 `ConfirmDialog` 增加内联 `role="alert"` 错误展示（解决删除报错被遮罩遮挡）并将警告按钮调深至 `bg-amber-700`（对比度 `5.02:1` 达 AA 标准）；`TaskBoard` 改用派生同步状态根除 300ms 防抖内点重置导致“同步中”永久卡死，并透传 `nowMs` 消除 `TaskCard` 渲染期 `Date.now()`；`MarkdownView` 改为自适应标题降级（`shiftHeadings="auto"`），消除正文从 `##` 起步时详情页 `h1 -> h3` 跳级。
   5. **性能、移动体验与 CI 健壮性**：`/docs/[slug]` 引入 `React.cache()` 消除 `generateMetadata` 与页面主体双重查库；`prisma.ts` 生产模式强制全局单例与 `WeakMap` 绑定 `busy_timeout`；`/docs` 与 `/teams` SSR 对 `q`/`tag` 长度对齐 API 上限；`WorkspaceClient` 增加跨 Tab 离开未保存文档提示与窄屏防折行优化；`package.json` 对齐 `Node >= 22.9.0`，`ci.yml` 补齐最小 `permissions`、隔离 `ALLOW_PROD_SEED` 及启动超时日志输出；自动化测试扩充至 14 项单元测试与 22 组实机 E2E 回归。
+
+## 2026-12-27 · 生产构建与跨仓库复验
+
+本轮用 Codex 辅助重现保存回包顺序、自动标识边界、组准入、空库启动及测试清理问题。邀请绑定组和邮箱，每组仅一份，补发即替换。旧链接由第三条迁移兼容。列表使用带唯一主键的排序键游标，任务支持按 ID 查询和按版本删除。
+
+本机 Windows 复核了干净安装、生产构建、16 项单测、27 组 HTTP 检查和 Edge 浏览器回归。另用 Chromium 在 6 个页面状态运行 axe WCAG 2.1 A/AA 规则集并采集截图。以上记录不代表完整无障碍认证或远端 CI 结果。此前条目保留当时的设计与验证口径。

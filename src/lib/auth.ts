@@ -1,4 +1,5 @@
 import "server-only";
+import { isIP } from "node:net";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify, errors as joseErrors } from "jose";
 import { cookies } from "next/headers";
@@ -46,10 +47,13 @@ export function getClientIp(req: Request): string {
   if (process.env.TRUST_PROXY === "true") {
     const xff = req.headers.get("x-forwarded-for");
     const lastHop = xff?.split(",").at(-1)?.trim();
-    if (lastHop) return lastHop;
-    const realIp = req.headers.get("x-real-ip")?.trim();
-    if (realIp) return realIp;
+    if (lastHop && isIP(lastHop)) return lastHop;
   }
+  if (process.env.LABFLOW_SOCKET_SERVER === "1") {
+    const peer = req.headers.get("x-labflow-peer");
+    if (peer && isIP(peer)) return peer;
+  }
+  // next dev / next start 无法取得 socket 地址，不信任请求方自填的转发头。
   return "local-client";
 }
 

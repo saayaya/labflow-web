@@ -1,3 +1,4 @@
+import { pageMeta, parseListLimit, readCursor } from "@/lib/pagination";
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError, handleApiError, okResponse, parsePositiveIntId } from "@/lib/api-response";
 import { requireAuth } from "@/lib/auth";
@@ -32,24 +33,23 @@ export async function GET(req: Request) {
       targetTeamId = user.teamId;
     }
 
-    const MAX_USERS = 200;
-    const rows = await prisma.user.findMany({
-      where: targetTeamId ? { teamId: targetTeamId } : undefined,
-      orderBy: { id: "asc" },
-      take: MAX_USERS + 1,
-      select: {
-        id: true,
-        name: true,
-        role: true,
-        teamId: true,
-        ...(user.role === "ADMIN" ? { email: true } : {}),
-        team: { select: { id: true, code: true, name: true } },
-      },
-    });
-
-    const hasMore = rows.length > MAX_USERS;
-    const sliced = hasMore ? rows.slice(0, MAX_USERS) : rows;
-
+    const limit = parseListLimit(url.searchParams, 200, 200);
+    const cursor = readCursor("users", url.searchParams.get("cursor"));
+    const team = targetTeamId ? { teamId: targetTeamId } : {};
+    const [total, rows] = await prisma.$transaction([
+      prisma.user.count({ where: team }),
+      prisma.user.findMany({
+        where: { ...team, id: cursor ? { gt: cursor.id } : undefined },
+        orderBy: { id: "asc" },
+        take: limit + 1,
+        select: {
+          id: true, name: true, role: true, teamId: true,
+          ...(user.role === "ADMIN" ? { email: true } : {}),
+          team: { select: { id: true, code: true, name: true } },
+        },
+      }),
+    ]);
+    const sliced = rows.slice(0, limit);
     const data: SafeUserDTO[] = sliced.map((u) => ({
       id: u.id,
       ...(user.role === "ADMIN" && "email" in u && typeof u.email === "string"
@@ -61,7 +61,9 @@ export async function GET(req: Request) {
       team: u.team,
     }));
 
-    return okResponse(data, { meta: { total: data.length, limit: MAX_USERS, hasMore } });
+    return okResponse(data, { meta: pageMeta(total, limit, rows.length > limit
+      ? { resource: "users", id: rows[limit - 1].id }
+      : null) });
   } catch (err) {
     return handleApiError(err);
   }

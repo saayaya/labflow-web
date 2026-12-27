@@ -16,6 +16,10 @@ model Team {
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
+  // 每组仅保留一份有效邀请的摘要
+  invitationHash      String?
+  invitationExpiresAt DateTime?
+
   members User[]
   tasks   Task[]
   docs    KnowledgeDoc[]
@@ -66,6 +70,7 @@ model Task {
 model KnowledgeDoc {
   id        Int      @id @default(autoincrement())
   slug      String   @unique // 纯 ASCII 不可变短标识，如 "nextjs-ssr-guide-a1b2"
+  legacySlug String? @unique // 历史自动标识仅用于解析旧链接
   title     String
   contentMd String
   tags      String   @default("") // 规范化包裹格式 ",Next.js,Prisma,"，空标签存 ""

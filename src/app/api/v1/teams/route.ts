@@ -4,6 +4,7 @@ import {
   parseBoundedTextParam,
   parseJsonBody,
 } from "@/lib/api-response";
+import { parseListLimit, readCursor } from "@/lib/pagination";
 import { requireAdmin } from "@/lib/auth";
 import { teamCreateSchema } from "@/lib/validators";
 import { createTeam, listTeams } from "@/services/team.service";
@@ -14,8 +15,10 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const q = parseBoundedTextParam(url.searchParams.get("q"), "q");
-    const teams = await listTeams(q);
-    return okResponse(teams, { meta: { total: teams.length } });
+    const { teams, ...meta } = await listTeams(
+      q, readCursor("teams", url.searchParams.get("cursor"))?.id, parseListLimit(url.searchParams, 200, 200)
+    );
+    return okResponse(teams, { meta });
   } catch (err) {
     return handleApiError(err);
   }

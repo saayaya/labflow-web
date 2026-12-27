@@ -27,6 +27,10 @@
 | Antigravity（独立只读代码审查会话） | Google DeepMind | 编码前设计红队审查与编码后多轮安全、交互、无障碍及工程规范交叉复核 |
 | Antigravity（内置浏览器巡检工具） | Google DeepMind | 本地生产服务实机交互回归检查与统一视口截图采集 |
 
+### 后续修订记录 · 2026-12-27
+
+OpenAI Codex 参与了本轮双仓库源码审计、修复、回归和文档更新。代码改动涉及文档编辑锁定、slug 迁移、邀请注册、可连续分页、任务版本校验、限流、CSP、键盘操作及测试隔离。Codex 使用临时 SQLite、实际本机服务和浏览器生成 6 张新截图并执行跨作业验证。下方原有署名和勾选保留其原日期，不能作为学生已复核本轮新增内容的证明。
+
 ## 四、本人主导的工程决策与过程把关
 
 本项目全部源代码、测试脚本与文档初稿均在本人明确指令与约束下由 AI 辅助生成并多轮迭代完成（包括按本人授权配置本地 Git 环境并分阶段推送至本人 GitHub 仓库 `saayaya/labflow-web`）。在整个开发周期中，本人负责以下核心工程决策与验收把关：
@@ -50,7 +54,7 @@
 | `src/services/*`, `src/app/api/v1/teams/*`, `src/app/api/v1/users/route.ts`, `src/app/api/v1/tasks/*`, `src/app/api/v1/docs/*` | 课题组、脱敏成员、任务看板与知识文档服务端业务与 RESTful 路由 | 关键读写包入 `prisma.$transaction`；修复 SQLite `dueDate NULLS LAST` 排序、跨组 `403` 一致性、失效 Cookie 安全降级与线性时间 ReDoS 防护摘要 | 修改后采用 |
 | `src/components/TaskBoard.tsx`, `src/components/tasks/*`, `src/components/DocEditor.tsx`, `src/components/TeamManager.tsx`, `src/components/WorkspaceClient.tsx`, `src/components/useModalDialog.ts`, `src/components/ConfirmDialog.tsx`, `src/components/ToastBanner.tsx`, `src/components/AuthNavStatus.tsx` | 协作工作台三列任务看板、统计概览、课题组管理与 Markdown 编辑器 | 拆分 800 行看板为独立子模块；抽离 `useModalDialog` 修复弹窗焦点抖动与加载期焦点逃逸；`ConfirmDialog` 支持内联报错并满足 WCAG AA 对比度；修复防抖重置状态卡死与跨 Tab 草稿丢失 | 修改后采用 |
 | `src/lib/markdown-url.ts`, `src/components/MarkdownView.tsx`, `src/app/teams/*`, `src/app/docs/*`, `src/app/workspace/page.tsx`, `src/app/error.tsx`, `src/app/not-found.tsx` | SSR 页面、安全 Markdown 渲染、动态 `metadata` 与容错边界 | 阻断 `//evil.com`/`/\evil.com`/`/%5Cevil.com`/`/.//evil.com` 点段折叠、剥离 HAST `node` 属性、自适应标题降级消除 `h1->h3` 跳级；`/docs/[slug]` 引入 `React.cache` 消除双查库并确保真实 HTTP `404`/`307` | 修改后采用 |
-| `scripts/unit.test.ts`, `scripts/verify-e2e.mjs`, `docs/api.http`, `README.md`, `docs/screenshots/*` | 14 项单元测试、22 组实机 E2E 回归、HTTP 契约集、技术文档与统一截图 | 补齐流式限体、CSRF 源隔离、抗驱逐限流、点段归一化、安全头与 RBAC 全量断言，统一 `1440×900` 实机截图并核对 README 与实际功能 100% 一致 | 修改后采用 |
+| `scripts/unit.test.ts`, `scripts/verify-e2e.mjs`, `docs/api.http`, `README.md`, `docs/screenshots/*` | 早期版本的单元测试、实机 E2E 回归、HTTP 契约集、技术文档与统一截图 | 补齐流式限体、CSRF 源隔离、抗驱逐限流、点段归一化、安全头与 RBAC 全量断言，统一 `1440×900` 实机截图并核对 README 与实际功能 | 修改后采用 |
 
 ## 六、可解释性确认
 

@@ -1,35 +1,34 @@
 import "server-only";
+import { pageMeta } from "@/lib/pagination";
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/api-response";
 import type { TeamDTO } from "@/types/api";
 
-export async function listTeams(q?: string): Promise<TeamDTO[]> {
+export async function listTeams(q?: string, cursorId?: number, limit = 200) {
   await ensureSqlitePragmas();
   const keyword = q?.trim();
-  const rows = await prisma.team.findMany({
-    where: keyword
-      ? {
-          OR: [
-            { code: { contains: keyword } },
-            { name: { contains: keyword } },
-            { location: { contains: keyword } },
-          ],
-        }
-      : undefined,
-    orderBy: { id: "asc" },
-    take: 200,
-    include: {
-      _count: {
-        select: {
-          members: true,
-          tasks: true,
-          docs: { where: { isPublic: true } },
+  const where = keyword
+    ? { OR: [
+        { code: { contains: keyword } },
+        { name: { contains: keyword } },
+        { location: { contains: keyword } },
+      ] }
+    : {};
+  const [total, rows] = await prisma.$transaction([
+    prisma.team.count({ where }),
+    prisma.team.findMany({
+      where: { ...where, id: cursorId ? { gt: cursorId } : undefined },
+      orderBy: { id: "asc" },
+      take: limit + 1,
+      include: {
+        _count: {
+          select: { members: true, tasks: true, docs: { where: { isPublic: true } } },
         },
       },
-    },
-  });
+    }),
+  ]);
 
-  return rows.map((t) => ({
+  const teams: TeamDTO[] = rows.slice(0, limit).map((t) => ({
     id: t.id,
     code: t.code,
     name: t.name,
@@ -43,6 +42,9 @@ export async function listTeams(q?: string): Promise<TeamDTO[]> {
       publicDocs: t._count.docs,
     },
   }));
+  return { teams, ...pageMeta(total, limit, rows.length > limit
+    ? { resource: "teams", id: rows[limit - 1].id }
+    : null) };
 }
 
 export async function createTeam(input: {

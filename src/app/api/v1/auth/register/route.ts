@@ -1,3 +1,4 @@
+import { invitationHash } from "@/lib/invitations";
 import { ensureSqlitePragmas, prisma } from "@/lib/prisma";
 import { AppError, handleApiError, okResponse, parseJsonBody } from "@/lib/api-response";
 import { attachAuthCookie, getClientIp, hashPassword, signAuthToken } from "@/lib/auth";
@@ -39,44 +40,41 @@ export async function POST(req: Request) {
 
     await ensureSqlitePragmas();
 
-    // 先校验课题组与邮箱唯一性，再执行高开销 bcrypt.hash，防御重复注册 CPU 饥饿 DoS
-    const [team, existingUser] = await Promise.all([
-      prisma.team.findUnique({
-        where: { id: input.teamId },
-        select: { id: true, code: true, name: true },
-      }),
-      prisma.user.findUnique({
-        where: { email: input.email },
-        select: { id: true },
-      }),
-    ]);
-
-    if (!team) {
-      throw new AppError(400, "VALIDATION_ERROR", "所选课题组不存在");
-    }
-    if (existingUser) {
+    const invitation = {
+      id: input.teamId,
+      invitationHash: invitationHash(input.teamId, input.email, input.invitationCode),
+    };
+    const invalid = new AppError(403, "FORBIDDEN", "邀请不匹配、已过期或已使用");
+    if (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) {
       throw new AppError(409, "CONFLICT", "该邮箱已注册，请直接登录");
     }
+    const valid = await prisma.team.findFirst({
+      where: { ...invitation, invitationExpiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    if (!valid) throw invalid;
 
     const passwordHash = await hashPassword(input.password);
-
-    // 强制写死 role = "MEMBER"，彻底杜绝 Mass Assignment 提权
-    const created = await prisma.user.create({
-      data: {
-        email: input.email,
-        name: input.name,
-        passwordHash,
-        role: "MEMBER",
-        teamId: team.id,
-      },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        teamId: true,
-        team: { select: { id: true, code: true, name: true } },
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      // 在同一写事务中重新校验并消费，注册失败时自动回滚。
+      const claim = await tx.team.updateMany({
+        where: { ...invitation, invitationExpiresAt: { gt: new Date() } },
+        data: { invitationHash: null, invitationExpiresAt: null },
+      });
+      if (claim.count !== 1) throw invalid;
+      return tx.user.create({
+        data: {
+          email: input.email,
+          name: input.name,
+          passwordHash,
+          role: "MEMBER",
+          teamId: input.teamId,
+        },
+        select: {
+          id: true, email: true, name: true, role: true, teamId: true,
+          team: { select: { id: true, code: true, name: true } },
+        },
+      });
     });
 
     const token = await signAuthToken(created.id);
