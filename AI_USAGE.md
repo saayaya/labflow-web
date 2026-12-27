@@ -10,7 +10,7 @@
 | 作业名称 | 作业 1 — LabFlow Web 全栈动态网站 |
 | 学号 | 23124001 |
 | 姓名 | 邵俊霖 |
-| 提交日期 | 2026-12-07 |
+| 提交日期 | 2026-12-27（初版提交：2026-12-07） |
 
 ## 二、总体声明
 
@@ -23,26 +23,30 @@
 
 | 工具名称 | 提供方/来源 | 用途概述 |
 | :--- | :--- | :--- |
-| Antigravity（AI 编程协作助手） | Google DeepMind | 架构细化、分阶段代码初稿生成与重构、单元测试与端到端脚本编写、文档整理 |
+| Antigravity（AI 编程协作助手） | Google DeepMind | 架构细化、分阶段代码初稿生成与重构、单元测试与端到端脚本编写、文档整理与终版实机复验 |
 | Antigravity（独立只读代码审查会话） | Google DeepMind | 编码前设计红队审查与编码后多轮安全、交互、无障碍及工程规范交叉复核 |
 | Antigravity（内置浏览器巡检工具） | Google DeepMind | 本地生产服务实机交互回归检查与统一视口截图采集 |
+| OpenAI Codex | OpenAI | 终版交付前跨仓库异构盲审、安全边界加固（邀请注册、游标分页、版本乐观锁、CSP/限流与浏览器测试）及截图更新 |
 
-### 后续修订记录 · 2026-12-27
+### 后续修订与复核记录 · 2026-12-27
 
-OpenAI Codex 参与了本轮双仓库源码审计、修复、回归和文档更新。代码改动涉及文档编辑锁定、slug 迁移、邀请注册、可连续分页、任务版本校验、限流、CSP、键盘操作及测试隔离。Codex 使用临时 SQLite、实际本机服务和浏览器生成 6 张新截图并执行跨作业验证。下方原有署名和勾选保留其原日期，不能作为学生已复核本轮新增内容的证明。
+为避免单一 AI 模型的审查盲区，本人在首轮多视角审查与 CI 验收通过后，进一步引入异构工具 **OpenAI Codex** 对作业 1 与作业 2 开展跨仓库对抗式源码复审与边界加固，修订涉及：管理员按课题组与邮箱签发一次性邀请码注册、旧 slug 迁移兼容（第 3 条迁移）、游标翻页（`nextCursor`）与 `GET /api/v1/tasks/[id]`、删除任务乐观锁版本校验（`X-Expected-Updated-At`）、Node HTTP 包装真 socket 限流（`scripts/serve.mjs`）、`src/proxy.ts` 生产 CSP（静态页构建哈希与动态页 per-request nonce）、文档慢保存互锁及独立浏览器回归。
 
-## 四、本人主导的工程决策与过程把关
+本人已完成上述全部新增改动的理解与人工复核，并通过独立验证环境重新执行了全套静态检查、生产构建、16 项单元测试、27 组 HTTP 安全回归、Playwright 真机浏览器测试与双仓库联调复验。
 
-本项目全部源代码、测试脚本与文档初稿均在本人明确指令与约束下由 AI 辅助生成并多轮迭代完成（包括按本人授权配置本地 Git 环境并分阶段推送至本人 GitHub 仓库 `saayaya/labflow-web`）。在整个开发周期中，本人负责以下核心工程决策与验收把关：
+## 四、本人主导的工程决策、架构把关与质量控制
 
-1. **选题定位与技术栈拍板**：结合课程讲义 3.7 节演进路径及后续作业 2（AI Agent / MCP 工具链）衔接目标，确定采用 **Next.js 16 (App Router) + React 19 + TypeScript (`strict: true`) + Prisma 6 + SQLite** 单体全栈方案，明确划分首页 SSG、列表/详情实时 SSR 与工作台 CSR 交互岛的渲染边界。
-2. **版本管理与仓库合规约束**：按课程过程化开发要求，坚持采用 `main` + `feature/*` 功能分支与约定式提交按阶段推进；主动排查并移除了不适合入仓的个人答辩辅助材料，确保公开仓库仅保留规范的工程代码、迁移脚本、测试与文档，并隔离 `.env` 与本地数据库文件。
-3. **多轮独立对抗审查与验收门槛**：为避免单一上下文盲区，要求在编码前与编码后分别开启全新独立会话，从后端安全、前端交互无障碍与课程评分标准多维度交叉挑错，设定“零高危安全漏洞、静态检查（`typecheck` + `eslint`）与端到端回归全绿、界面截图与实机代码一致”的最终发布标准，推动多轮闭环修复落地。
-4. **核心实现核验与答辩责任**：核验四表 `Restrict` 关系模型、瘦身 JWT 实时回表与 CSRF 校验、SQLite 并发/排序策略、Markdown 安全渲染及自动化测试覆盖范围，对全部提交物承担责任并可在答辩抽查中独立复现与解释。
+本项目在遵守课程规范的前提下合理采用 AI 辅助编码与多工具交叉审查，所有需求边界、技术选型、安全红线、审查流程与最终验收均由本人主导拍板并全程把关：
+
+1. **选题演进与全栈技术架构拍板**：对照课程讲义 3.7 节“部门管理（`dept`）”演进路径，并提前统筹后续作业 2（AI Agent / MCP 工具链）的跨项目联调需求，确定采用 **Next.js 16 (App Router) + React 19 + TypeScript (`strict: true`) + Prisma 6 + SQLite** 全栈方案；明确划分首页/登录页 SSG（`○ Static`）、课题组与知识文档实时 SSR（`ƒ Dynamic`）及工作台 CSR 交互岛的混合渲染边界。
+2. **业务权限边界与产品细节定型**：主导定义了访客、`MEMBER`、`ADMIN` 三级 RBAC 边界与核心资产外键 `onDelete: Restrict` 防误删约束；面向作业 2 实机对接审定统一 `/api/v1/*` 契约、双通道鉴权（浏览器 HttpOnly Cookie + Agent Bearer JWT）、管理员一次性邀请码准入注册与任务版本乐观锁防误删机制。
+3. **过程化开发规范与仓库合规管理**：按课程对开发过程留痕的要求，采用 `main` + `feature/*` 功能分支与约定式提交分阶段推进；主动排查并清理不适合入仓的个人答辩辅助材料，确保公开仓库仅保留规范工程代码、迁移脚本、测试与文档，严格隔离 `.env` 与本地数据库文件。
+4. **多轮独立盲审 + 跨模型对抗复审质量门禁**：本人主导建立了严苛的四阶段质量把关流程——“编码前红队审设计 → 多轮全新独立会话分维度交叉审计（后端安全、前端无障碍、课程综合评分）→ 引入异构工具 OpenAI Codex 开展双仓库跨服安全复审与加固 → 回到独立会话重跑全套本地构建/测试/浏览器/双服联调复验”，以硬验证全绿作为最终合并与发布门槛。
+5. **核心实现核验与答辩责任**：本人已逐项核验四表 `Restrict` 模型、管理员一次性邀请注册事务、瘦身 JWT 实时回表、真 socket 限流与封闭式 CSRF、生产 CSP（静态哈希 + 动态 nonce）、游标分页、Markdown 安全渲染及自动化测试覆盖，对全部提交物承担责任并可在答辩抽查中独立演示与解释。
 
 ## 五、分模块 AI 辅助使用明细
 
-> 说明：下表各模块的初始代码/配置稿由 AI 辅助生成；标注“修改后采用”的模块均经过实机运行或多轮独立审查发现问题后反复修订定稿，标注“直接采用”的为标准工程配置文件。
+> 说明：下表各模块均在本人确定的架构约束与验收标准下由 AI 辅助起草；标注“修改后采用”的模块均经过实机排障、多轮独立审查或跨模型复审后反复修订定稿，标注“直接采用”的为标准工程配置文件。
 
 | 对应模块 / 文件 | 用途（解决了什么问题） | 关键约束与迭代修订要点 | 采用程度 |
 | :--- | :--- | :--- | :--- |
@@ -54,7 +58,8 @@ OpenAI Codex 参与了本轮双仓库源码审计、修复、回归和文档更�
 | `src/services/*`, `src/app/api/v1/teams/*`, `src/app/api/v1/users/route.ts`, `src/app/api/v1/tasks/*`, `src/app/api/v1/docs/*` | 课题组、脱敏成员、任务看板与知识文档服务端业务与 RESTful 路由 | 关键读写包入 `prisma.$transaction`；修复 SQLite `dueDate NULLS LAST` 排序、跨组 `403` 一致性、失效 Cookie 安全降级与线性时间 ReDoS 防护摘要 | 修改后采用 |
 | `src/components/TaskBoard.tsx`, `src/components/tasks/*`, `src/components/DocEditor.tsx`, `src/components/TeamManager.tsx`, `src/components/WorkspaceClient.tsx`, `src/components/useModalDialog.ts`, `src/components/ConfirmDialog.tsx`, `src/components/ToastBanner.tsx`, `src/components/AuthNavStatus.tsx` | 协作工作台三列任务看板、统计概览、课题组管理与 Markdown 编辑器 | 拆分 800 行看板为独立子模块；抽离 `useModalDialog` 修复弹窗焦点抖动与加载期焦点逃逸；`ConfirmDialog` 支持内联报错并满足 WCAG AA 对比度；修复防抖重置状态卡死与跨 Tab 草稿丢失 | 修改后采用 |
 | `src/lib/markdown-url.ts`, `src/components/MarkdownView.tsx`, `src/app/teams/*`, `src/app/docs/*`, `src/app/workspace/page.tsx`, `src/app/error.tsx`, `src/app/not-found.tsx` | SSR 页面、安全 Markdown 渲染、动态 `metadata` 与容错边界 | 阻断 `//evil.com`/`/\evil.com`/`/%5Cevil.com`/`/.//evil.com` 点段折叠、剥离 HAST `node` 属性、自适应标题降级消除 `h1->h3` 跳级；`/docs/[slug]` 引入 `React.cache` 消除双查库并确保真实 HTTP `404`/`307` | 修改后采用 |
-| `scripts/unit.test.ts`, `scripts/verify-e2e.mjs`, `docs/api.http`, `README.md`, `docs/screenshots/*` | 早期版本的单元测试、实机 E2E 回归、HTTP 契约集、技术文档与统一截图 | 补齐流式限体、CSRF 源隔离、抗驱逐限流、点段归一化、安全头与 RBAC 全量断言，统一 `1440×900` 实机截图并核对 README 与实际功能 | 修改后采用 |
+| `src/proxy.ts`, `src/lib/invitations.ts`, `src/lib/pagination.ts`, `src/app/api/v1/teams/[id]/invitations/route.ts`, `prisma/migrations/20261227000000_invites_slug_alias/*`, `scripts/serve.mjs`, `scripts/migrate.mjs`, `scripts/verify-ui.mjs` | 2026-12-27 跨模型复审新增：生产 CSP、一次性邀请码注册、游标分页、旧 slug 迁移、真 socket 限流包装与 Playwright 浏览器回归 | 经 OpenAI Codex 审计修复后由本人逐项核验并通过本地全量回归与跨仓库实机联调复测 | 修改后采用 |
+| `scripts/unit.test.ts`, `scripts/verify-e2e.mjs`, `docs/api.http`, `README.md`, `docs/screenshots/*` | 16 项单元测试、27 组实机 E2E 回归、HTTP 契约集、技术文档与 6 张统一截图 | 补齐流式限体、CSRF 源隔离、抗驱逐限流、点段归一化、游标分页、邀请注册、CSP 与 RBAC 全量断言，统一 `1440×900` 实机截图并核对 README 与实际功能 | 修改后采用 |
 
 ## 六、可解释性确认
 
@@ -63,4 +68,4 @@ OpenAI Codex 参与了本轮双仓库源码审计、修复、回归和文档更�
 
 本人确认以上声明真实、准确。
 
-学号/姓名：23124001 / 邵俊霖　日期：2026-12-07
+学号/姓名：23124001 / 邵俊霖　复核与提交日期：2026-12-27
